@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The rules that the feeds, the curation and the build share: the sections, the paywall checks and the spares."""
 import html
+import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -12,6 +14,11 @@ NEWS_DAYS = 7
 def one_line(title: str) -> str:
     """Titles are text from the web: one line, no control characters."""
     return " ".join("".join(c if c.isprintable() else " " for c in title).split())[:150]
+
+
+def is_today(saved: float) -> bool:
+    """Saved on the day that the run started. run.sh sets PAPER_DAY, so a run past midnight keeps its day."""
+    return f"{datetime.fromtimestamp(saved):%F}" == (os.environ.get("PAPER_DAY") or f"{datetime.now():%F}")
 
 
 def clean_topic(name: str) -> str:

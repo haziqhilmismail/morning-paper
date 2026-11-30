@@ -5,6 +5,7 @@ picked.py list: print the articles of the last 14 days, and evergreen ones of th
 first, one "date | title | writer | URL" line each.
 picked.py save: read Claude's answer on stdin. Write data/queue.txt, data/spares.txt and data/topics.tsv,
 without articles that the paper had in the last 90 days.
+The articles of today do not count in either, so a second run on the same day makes a full edition.
 
 A pick counts from its fetch, so a pick that could not be fetched can come back.
 """
@@ -61,6 +62,11 @@ def stored(since: float) -> list[Stored]:
     return sorted(found, reverse=True)
 
 
+def blocked(found: list[Stored]) -> list[Stored]:
+    """Those that cannot be picked: all but the articles of today. One rejected today would fail again."""
+    return [a for a in found if not (a.in_paper and rules.is_today(a.saved))]
+
+
 def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
     """(picks, spares) as (URL, section), and the repeats. A spare replaces each pick that is a repeat."""
     picks, spares, repeats, used = [], [], [], set()
@@ -84,7 +90,11 @@ def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tupl
 
 
 def save(answer: str) -> bool:
-    picks, spares, repeats = parse(answer, {key(a.url) for a in stored(time.time() - URL_DAYS * 86400)})
+    found = stored(time.time() - URL_DAYS * 86400)
+    picks, spares, repeats = parse(answer, {key(a.url) for a in blocked(found)})
+    # An article of today keeps its stored URL, so another form of the URL does not store it again.
+    urls = {key(a.url): a.url for a in found if a.in_paper}
+    picks, spares = ([(urls.get(key(url), url), topic) for url, topic in group] for group in (picks, spares))
     for url in repeats:
         print(f"already picked: {rules.one_line(url)}", file=sys.stderr)
     run = int(time.time())
@@ -105,7 +115,7 @@ def main() -> int:
     except (OSError, ValueError):
         writers = {}
     recent = time.time() - TITLE_DAYS * 86400
-    for a in stored(time.time() - URL_DAYS * 86400):
+    for a in blocked(stored(time.time() - URL_DAYS * 86400)):
         if a.saved >= recent or sections.of(rules.topic_of(topics, a.url)).evergreen:
             print(f"{datetime.fromtimestamp(a.saved):%F} | {a.title} | {writers.get(key(a.url), '')} | {a.url}")
     return 0

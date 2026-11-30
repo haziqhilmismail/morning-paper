@@ -2,7 +2,7 @@
 """Print new essays from the writers in essays.txt, one "title | writer | date | URL" line each, for curate.sh.
 
 Left out: paid posts, videos, articles that the paper had, sites that feeds.txt already sends to
-KOReader, and writers who were in the paper in the last 7 days. The writer comes from the feed, because
+KOReader, and writers who were in the paper in the last 7 days. The articles of today do not count. The writer comes from the feed, because
 Aeon has many writers on one site and a blog feed often names none.
 """
 import json
@@ -82,11 +82,13 @@ def main() -> None:
     except (OSError, ValueError):
         writers = {}
     stored = picked.stored(time.time() - picked.URL_DAYS * 86400)
-    seen = {picked.key(a.url) for a in stored}
-    writers = {k: w for k, w in writers.items() if k in seen} | {picked.key(i["url"]): i["writer"] for i in fetched}
+    known = {picked.key(a.url) for a in stored}
+    writers = {k: w for k, w in writers.items() if k in known} | {picked.key(i["url"]): i["writer"] for i in fetched}
     cache.write_text(json.dumps(writers))
+    blocked = picked.blocked(stored)
+    seen = {picked.key(a.url) for a in blocked}
     week = time.time() - 7 * 86400
-    resting = {writers[k] for a in stored if a.in_paper and a.saved >= week and (k := picked.key(a.url)) in writers}
+    resting = {writers[k] for a in blocked if a.in_paper and a.saved >= week and (k := picked.key(a.url)) in writers}
     for items in lists:
         for i in choose(items, datetime.now(timezone.utc), days, seen, resting, skip_hosts):
             print(f"{i['title']} | {i['writer']} | {i['date']:%F} | {i['url']}")
