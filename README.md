@@ -64,14 +64,14 @@ The Telegram bot and the automatic update are separate services, and both are op
 
 ```mermaid
 flowchart TD
-	tg["Telegram"] --> bot["bot.py"]
 	gh["main on GitHub"] -- "every 5 min" --> deploy["deploy.sh<br/>updates the code,<br/>restarts what changed"]
-	deploy --> bot
+	tg["Telegram"] --> bot["bot.py"]
+	deploy --> caddy["paper-web<br/>Caddy"]
 	deploy --> run["run.sh<br/>makes the paper"]
-	deploy --> caddy
+	deploy --> bot
 	bot -- "/now" --> run
 	bot -- "links" --> shared["Shared feed,<br/>full articles"]
-	run --> caddy["paper-web<br/>Caddy"]
+	run --> caddy
 	shared --> caddy
 	caddy --> kindle["E-reader<br/>News Downloader"]
 ```
