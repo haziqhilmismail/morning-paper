@@ -92,7 +92,7 @@ def phone_log(root: Path):
                 if req["method"] != "POST" or req["headers"].get("Sec-Fetch-Site") != ["same-origin"]:
                     continue
                 at, q = float(entry["ts"]), parse_qs(urlsplit(req["uri"]).query)
-            except (ValueError, KeyError, TypeError, AttributeError):
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                 continue
             yield at, q
 

@@ -53,12 +53,12 @@ Each run does these steps:
 
 ### When an article leaves the paper
 
-An article you liked, disliked or finished is gone from the next day's paper. Until then it stays, so `/now` on the same day still shows everything you had that morning. If you undo a rating, the article comes back while it's still in its 7 days, unless you also finished it. `hidden.py` makes the list in `data/hidden.json` right before the build, and the stored article stays on the server, so your ratings and reading still shape the picks.
+An article you liked, disliked or finished is gone from the next day's paper. Until then it stays, so `/now` on the same day still shows everything you had that morning. If you undo a rating, the article comes back the next day while it's still in its 7 days, unless you also finished it. `hidden.py` makes the list in `data/hidden.json` right before the build, and the stored article stays on the server, so your ratings and reading still shape the picks.
 
 Finishing is harder to detect than a rating, so the rule prefers to miss one:
 
-- On the phone, you reached the Like and Dislike buttons and spent at least half of the normal reading time (200 words a minute). Time on an idle page doesn't count.
-- On the e-reader, at least 80% of the article's lines were on screen for at least half of their normal reading time. Every edition with the article counts, but reading the same half twice is still half. A page left open can't make up for pages you skipped.
+- On the phone, you reached the Like and Dislike buttons and spent at least half of the normal reading time (200 words a minute). The first minute of each visit doesn't count, because an open page that nobody touches adds up to a minute.
+- On the e-reader, you opened the article at its start (as a front page link does), and at least 80% of its lines were on pages that you kept open for at least half of their normal reading time, in one go. Every edition with the article counts, but reading the same half twice is still half.
 
 An article always stays until you rate it if it shares its title with another stored article. The same goes for an article under 2 pages long when only the e-reader saw it. If the statistics, the log or the ratings can't be read, that source hides nothing and the paper still comes out. When nothing at all is left to show, there's no edition that day and `run.sh` stops with an error.
 
