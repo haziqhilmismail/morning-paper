@@ -7,13 +7,17 @@ file on the reader. News Downloader names each folder from the feed's own title,
 A paid preview's content:encoded ends with a "Read more" link to the post. The feed is
 edited as text, not re-serialized, so KOReader still finds its literal content:encoded tag.
 """
+import html
 import re
 import sys
 import urllib.request
 from pathlib import Path
 
+from footer import footer
+
 ITEM = re.compile(r"<item>.*?</item>", re.S)
 PAID = re.compile(r"Read more\s*</a>\s*</p>\s*\]\]></content:encoded>")
+LINK = re.compile(r"<link>(?:<!\[CDATA\[)?\s*(https?://[^<\]\s]+)")
 SLOTS = 6
 # News Downloader rejects a feed with no items, so empty slots share one fixed placeholder
 # item; it saves one file, once, in an "Empty feed slots" folder.
@@ -27,6 +31,15 @@ EMPTY = ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
 def strip_paid(feed: str) -> tuple[str, int]:
     return ITEM.subn(lambda m: "" if PAID.search(m.group(0)) else m.group(0), feed)[0], \
         sum(1 for m in ITEM.finditer(feed) if PAID.search(m.group(0)))
+
+
+def add_footers(feed: str) -> str:
+    """Put the like and dislike links at the end of each post."""
+    def add(m: re.Match) -> str:
+        link = LINK.search(m[0])
+        end = "]]></content:encoded>"
+        return m[0].replace(end, footer(html.unescape(link[1])) + end) if link else m[0]
+    return ITEM.sub(add, feed)
 
 
 def main(root: Path) -> int:
@@ -52,7 +65,7 @@ def main(root: Path) -> int:
             continue
         kept, dropped = strip_paid(feed)
         tmp = out / f".{slot}.xml"
-        tmp.write_text(kept, encoding="utf-8")
+        tmp.write_text(add_footers(kept), encoding="utf-8")
         tmp.replace(out / f"{slot}.xml")
         print(f"feed {name} (slot {slot}): dropped {dropped} paid preview(s)")
     return 1 if failed else 0

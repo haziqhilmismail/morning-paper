@@ -200,3 +200,18 @@ a.tapped { text-decoration: underline 3px var(--accent); text-underline-offset: 
 	pointer-events: none;
 }
 .editions a.tapped, .pager a.tapped { opacity: 0.6; text-decoration: none; box-shadow: inset 0 -3px 0 var(--accent); }
+
+/* Like and dislike (progress.js) */
+.rate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2rem 0 1rem; font: 15px/1.4 var(--ui); color: var(--muted); }
+.rate button {
+	min-height: 44px;
+	padding: 0 20px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: transparent;
+	color: var(--fg);
+	font: inherit;
+	touch-action: manipulation;
+}
+.rate button:active { opacity: 0.55; }
+.rate button[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); font-weight: 600; }
