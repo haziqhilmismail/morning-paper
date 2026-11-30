@@ -62,19 +62,17 @@ def patch(kdb, sections: rules.Sections) -> set[str]:
         while todo:
             url = todo.pop(0)
             name = f"{kdb.slugify(url)}.json"
-            kept = (kdb.ARTICLES / name).exists()
+            if (kdb.ARTICLES / name).exists():
+                again.add(url)
+                kdb.log(f"already stored: {url}")
+                continue
             # A rejected article is kept, so picked.py does not offer it again.
             a = {"url": url, "title": url, "saved": datetime.now().astimezone().isoformat(), "html": ""}
             folder = None  # not stored, so the pick can come back
             try:
-                a = json.loads((kdb.ARTICLES / name).read_text()) if kept else extract(url)
+                a = extract(url)
                 why = "" if url in pinned else problem(a, section_of(url))
-                if not why and kept:
-                    again.add(url)
-                    kdb.log(f"already stored: {a['title']} ({a['domain']})")
-                    continue
-                if not kept:
-                    folder = rejected if why else kdb.ARTICLES
+                folder = rejected if why else kdb.ARTICLES
                 if not why:
                     a["comments"] = comments.top(last["page"], url)
             except Paywall as e:
@@ -84,6 +82,7 @@ def patch(kdb, sections: rules.Sections) -> set[str]:
             except Exception as e:  # one bad page must not stop the paper
                 why = f"extract error ({type(e).__name__})"
             if folder:
+                a["day"] = rules.today()
                 (folder / name).write_text(json.dumps(a))
             if not why:
                 added += 1
@@ -149,15 +148,10 @@ if __name__ == "__main__":
         stored = [json.loads(p.read_text()) for p in base.glob("*/*.json")]
         assert not any("reply" in a["html"] for a in stored)
         assert all(a.get("comments") == ([["page", a["url"]]] if (base / f"articles/{kdb.slugify(a['url'])}.json").exists() else None) for a in stored)
-        assert again == set()
-        # Already stored: "ok" and the spare are used again. "old-love" is too old for its new section.
-        with open(base / "topics.tsv", "a") as f:
-            f.write("https://x/old-love\tNews\t2\t1\n")
-        (base / "spares.txt").write_text("https://x/spare-data\nhttps://x/short-news\n")
+        assert again == set() and all(a["day"] == rules.today() for a in stored)
+        (base / "spares.txt").write_text("https://x/spare-data\nhttps://x/spare-news\n")
         again, before = patch(kdb, sections), names("articles")
-        assert kdb.store_new(["https://x/ok", "https://x/blocked", "https://x/old-love"])[0] == 0
-        assert again == {"https://x/ok", "https://x/spare-data", "https://x/short-news"} and names("articles") == before
-        (base / "topics.tsv").write_text("https://x/old-love\tLove\t1\t1\n")
-        patch(kdb, sections)
+        assert kdb.store_new(["https://x/ok", "https://x/blocked"])[0] == 0
+        assert again == {"https://x/ok", "https://x/spare-news"} and names("articles") == before  # not the unused spare
         old = {"url": "https://x/old-love", "saved": datetime.now().astimezone().isoformat(), "published": ago(40)}
         assert kdb._date_key(old) == ago(0) and kdb._date_key({**old, "url": "https://x/old"}) == ago(40)

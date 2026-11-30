@@ -16,9 +16,14 @@ def one_line(title: str) -> str:
     return " ".join("".join(c if c.isprintable() else " " for c in title).split())[:150]
 
 
-def is_today(saved: float) -> bool:
-    """Saved on the day that the run started. run.sh sets PAPER_DAY, so a run past midnight keeps its day."""
-    return f"{datetime.fromtimestamp(saved):%F}" == (os.environ.get("PAPER_DAY") or f"{datetime.now():%F}")
+def today() -> str:
+    """The day that the run started. run.sh sets PAPER_DAY, so a run past midnight keeps its day."""
+    return os.environ.get("PAPER_DAY") or f"{datetime.now():%F}"
+
+
+def is_today(a: dict) -> bool:
+    """A stored article of a run that started today. Articles without "day" count from their fetch."""
+    return (a.get("day") or f"{datetime.fromisoformat(a['saved']).astimezone():%F}") == today()
 
 
 def clean_topic(name: str) -> str:

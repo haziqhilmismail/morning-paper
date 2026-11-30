@@ -20,10 +20,12 @@ for m in (picked, essays):
     m.ROOT, m.time.time = ROOT, lambda: NOW.timestamp() + 300
 picked.DATA = DATA
 OLD, TODAY, BAD = "https://www.a.com/old", "https://www.a.com/today/", "https://a.com/bad"
-for n, (folder, url, saved) in enumerate([
-        ("articles", OLD, NOW - timedelta(days=1)), ("articles", TODAY, NOW), ("rejected", BAD, NOW)]):
+ESSAY, NIGHT = "https://a.com/essay", "https://a.com/night"
+for n, (folder, url, saved, day) in enumerate([
+        ("articles", OLD, NOW - timedelta(days=1), None), ("articles", TODAY, NOW, None), ("rejected", BAD, NOW, None),
+        ("articles", ESSAY, NOW, None), ("articles", NIGHT, NOW + timedelta(minutes=4), "2026-11-30")]):
     saved = saved.astimezone(timezone.utc).isoformat()  # as upstream stores it
-    (DATA / folder / f"{n}.json").write_text(json.dumps({"url": url, "title": url, "saved": saved}))
+    (DATA / folder / f"{n}.json").write_text(json.dumps({"url": url, "title": url, "saved": saved} | ({"day": day} if day else {})))
 (DATA / "writers.json").write_text(json.dumps({"a.com/old?": "a.com Old", "a.com/today?": "a.com Today"}))
 
 
@@ -46,9 +48,21 @@ with contextlib.redirect_stderr(io.StringIO()):
     assert (DATA / "queue.txt").read_text().split() == [TODAY, TODAY]
     assert picked.save(f"{OLD} Love\n{BAD} Love") is False
 
+    # An article fetched past midnight belongs to the day that its run started.
+    assert picked.save(f"{NIGHT} Love") is True
+
+    # An evergreen article keeps its section, also as a spare: the age limit of a news section could drop it.
+    with open(DATA / "topics.tsv", "a") as f:
+        f.write(f"{ESSAY}\tLove\t1\t1\n{TODAY}\tNews\t1\t1\n")
+    (ROOT / "sections.txt").write_text("90 400 Love\n90 400 Islam\n")
+    topic = lambda url: picked.rules.load_topics(DATA / "topics.tsv")[url][0]
+    picked.save(f"{TODAY} Data\nSPARE {ESSAY} Your reading")
+    assert (topic(TODAY), topic(ESSAY)) == ("Data", "Love")
+    picked.save(f"{ESSAY} Islam")
+    assert topic(ESSAY) == "Islam"
+
     # The writer of an article from today can come back, and stays known for tomorrow.
     (ROOT / "essays.txt").write_text("a https://a.com/feed\n")
-    (ROOT / "sections.txt").write_text("90 400 Love\n")
     FEED = "<rss><channel>" + "".join(
         f"<item><title>{t}</title><link>https://b.com/{t}</link><pubDate>Mon, 30 Nov 2026 01:00:00 GMT</pubDate>"
         f'<c:creator xmlns:c="http://purl.org/dc/elements/1.1/">{w}</c:creator></item>'
@@ -65,5 +79,5 @@ with contextlib.redirect_stderr(io.StringIO()):
     assert json.loads((DATA / "writers.json").read_text())["a.com/today?"] == "a.com Today"
     os.environ["PAPER_DAY"] = "2026-12-01"
     assert TODAY in output(picked.main) and "by-today" not in output(essays.main)
-    assert picked.save(f"{TODAY} Love") is False
+    assert picked.save(f"{TODAY} Love\n{NIGHT} Love") is False
 print("ok")

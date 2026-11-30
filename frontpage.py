@@ -6,8 +6,8 @@ which KOReader cannot restyle. This page is XHTML with all text black, the editi
 and grayscale photos at their own aspect ratio. The lead is the story Claude ranked first in the
 newest curation, and the sections are its topics (curate.sh writes both to DATA/topics.tsv).
 Articles stored after the newest edition came out, and articles of today that this run picked again, are
-new and come first. The others follow in the contents
-under their own heading, and the front page has only a link to them.
+new and come first. The others follow in the contents under their own heading, and the front page has
+only a link to them.
 If this page fails, upstream's own front page goes in the EPUB.
 Usage: frontpage.py [upstream build arguments]. run.sh runs it in the morning-paper image,
 where upstream is at /app.
@@ -15,7 +15,6 @@ where upstream is at /app.
 import html
 import importlib.util
 import io
-import os
 import re
 import sys
 import textwrap
@@ -115,7 +114,7 @@ def split(articles: list[dict], last: float, again: set[str]) -> tuple[list[dict
     new, earlier = [], []
     for a in articles:
         saved = datetime.fromisoformat(a["saved"]).timestamp()
-        (new if saved > last or (a["url"] in again and rules.is_today(saved)) else earlier).append(a)
+        (new if saved > last or (a["url"] in again and rules.is_today(a)) else earlier).append(a)
     return new, earlier
 
 
@@ -365,10 +364,8 @@ if __name__ == "__main__":
     assert book.toc == (chapters[0], ((EARLIER, "art_1.xhtml"), chapters[1:]))
     assert [EARLIER + "</b>" in c.content for c in chapters] == [False, True, True]
     assert all(f"<h2>{EARLIER}</h2>" + row.format(j) in c.content for c, j in zip(chapters, (1, 2, 1)))
-    day = os.environ.get("PAPER_DAY")
-    os.environ["PAPER_DAY"] = "2026-11-30"
-    saved = {"a": "2026-11-30T06:00", "b": "2026-11-30T07:00", "c": "2026-11-29T06:00", "d": "2026-12-01T00:03"}
-    parts = split([{"url": u, "saved": s} for u, s in saved.items()], datetime(2026, 11, 30, 8).timestamp(), {"a", "c"})
-    assert [[a["url"] for a in p] for p in parts] == [["a", "d"], ["b", "c"]]
-    os.environ.pop("PAPER_DAY") if day is None else os.environ.update(PAPER_DAY=day)
+    now, old = datetime.now().astimezone(), "2020-01-01"
+    a, b, c, d = ({"url": u, "saved": now.isoformat(), "day": day} for u, day in zip("abcd", (rules.today(), rules.today(), old, old)))
+    assert split([a, b, c], now.timestamp(), {"a", "c"}) == ([a], [b, c])
+    assert split([c, d], now.timestamp() - 1, set()) == ([c, d], [])
     sys.exit(main())
