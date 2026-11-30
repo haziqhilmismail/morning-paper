@@ -108,7 +108,10 @@ if __name__ == "__main__":
             raise Failure("blocked (HTTP 403)" if "blocked" in url else "blocked (HTTP 429)")
         kdb.decode_file('"isAccessibleForFree":false' if "locked" in url else "")
         return {"url": url, "title": url, "domain": "x", "published": ago(40 if "old" in url else 1),
-                "saved": datetime.now().astimezone().isoformat(), "html": "w " * (300 if "short" in url else 900)}
+                "saved": datetime.now().astimezone().isoformat(), "html": kdb.trafilatura.extract(url)}
+
+    def text(url, include_comments=True, prune_xpath=None):
+        return "w " * (300 if "short" in url else 900) + "comment " * (900 * include_comments)
 
     PAUSE = RETRY_PAUSE = 0
     calls, sections = [], rules.Sections(love=rules.Section("Love", 90, 400), news=rules.Section("News", 7, 200))
@@ -117,7 +120,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         kdb = SimpleNamespace(BASE=base, ARTICLES=base / "articles", ArticleFailure=Failure, extract_article=page,
-                              decode_file=lambda c: c, slugify=str, log=lambda m: None, _date_key=lambda a: a["published"])
+                              decode_file=lambda c: c, trafilatura=SimpleNamespace(extract=text), log=lambda m: None, _date_key=lambda a: a["published"])
         kdb.slugify = lambda url: url.rsplit("/", 1)[1]
         (base / "topics.tsv").write_text("".join(f"https://x/{u}\t{t}\t1\t1\n" for u, t in rows))
         (base / "spares.txt").write_text("https://x/spare-data\nhttps://x/spare-news\n")
@@ -126,5 +129,6 @@ if __name__ == "__main__":
         names = lambda d: sorted(p.stem for p in (base / d).iterdir())
         assert names("articles") == ["busy", "ok", "old-love", "short-news", "spare-data", "spare-news"]
         assert names("rejected") == ["locked", "old", "short"]  # not "blocked", which can come back
+        assert "comment" not in "".join(p.read_text() for p in base.glob("*/*.json"))
         old = {"url": "https://x/old-love", "saved": datetime.now().astimezone().isoformat(), "published": ago(40)}
         assert kdb._date_key(old) == ago(0) and kdb._date_key({**old, "url": "https://x/old"}) == ago(40)
