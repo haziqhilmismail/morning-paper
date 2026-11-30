@@ -10,77 +10,106 @@ Based on [jstriblet/kobo-morning-paper](https://github.com/jstriblet/kobo-mornin
 
 ## Architecture
 
-Orange arrows show what one day's paper passes on to the next.
+The orange arrows are the feedback: what you read and rated, and what the paper already had, go into the next run.
 
 ```mermaid
 flowchart TD
-	subgraph choose["Collect and choose"]
-		start(["Daily timer or /now<br/>starts run.sh"])
-		feeds["feeds.py<br/>your RSS feeds"]
-		topics[/"Your topics,<br/>section limits"/]
-		essays["essays.py<br/>new essays from<br/>your writers"]
-		curate["curate.sh<br/>Claude CLI, optionally<br/>in its own container"]
-		web(("Web<br/>search"))
-		picked["picked.py<br/>picks and 3 spares"]
+	subgraph net["Internet"]
+		gh["main on<br/>GitHub"]
+		tg["Telegram"]
+		web["Web search<br/>and articles"]
 	end
 
-	start --> curate
-	start --> feeds
-	topics --> curate
-	essays --> curate
-	curate <--> web
-	curate --> picked
-	picked --> fetch["fetch.py<br/>fetch, checks,<br/>spares, comments"]
-	fetch --> front["frontpage.py<br/>text front page,<br/>upstream build"]
-	front --> epub["EPUB edition<br/>and paper feed"]
-	epub --> pages["reader.py<br/>phone pages"]
-	epub --> caddy["paper-web<br/>Caddy"]
-	pages --> caddy
-	feeds --> caddy
+	subgraph jobs["Your server: systemd"]
+		deploy["deploy.sh<br/>every 5 min"]
+		bot["bot.py"]
+		timer["Daily timer"]
+		run["run.sh<br/>curate.sh"]
+	end
 
-	subgraph read["Read"]
-		kindle["E-reader: KOReader<br/>News Downloader"]
+	subgraph boxes["Your server: containers"]
+		claude["Claude CLI"]
+		build["Build<br/>container"]
+		caddy["paper-web<br/>Caddy"]
+		dav["paper-dav<br/>WebDAV"]
+	end
+
+	subgraph files["Your server: files"]
+		settings["Settings"]
+		www["www/"]
+		data["data/"]
+	end
+
+	subgraph devices["Where you read"]
+		kindle["E-reader<br/>KOReader"]
 		phone["Phone<br/>web app"]
 	end
 
+	gh --> deploy
+	tg --> bot
+	deploy -- "update" --> run
+	deploy -- "restart" --> bot
+	deploy -- "restart" --> caddy
+	timer --> run
+	bot -- "/now" --> run
+	settings --> run
+	run --> claude
+	run --> build
+	web <--> claude
+	web --> build
+	run -- "editions, feeds" --> www
+	bot -- "shared links" --> www
+	www --> caddy
 	caddy --> kindle
 	caddy --> phone
-	kindle == "statistics sync,<br/>rating plugin" ==> dav["paper-dav<br/>WebDAV files"]
-	phone == "sessions,<br/>ratings" ==> log["Caddy's<br/>reading log"]
+	build == "articles" ==> data
+	kindle == "statistics,<br/>ratings" ==> caddy
+	phone == "sessions,<br/>ratings" ==> caddy
+	caddy ==> dav
+	dav ==> data
+	caddy == "log" ==> data
+	data == "reading, ratings,<br/>earlier picks" ==> run
 
-	dav ==> taste["reading.py, ratings.py<br/>what you read and rated"]
-	log ==> taste
-	taste == "your taste" ==> curate
-	fetch == "picked<br/>before" ==> curate
-
-	linkStyle 15,16,17,18,19,20 stroke:#e07b00,stroke-width:3px
+	linkStyle 17,18,19,20,21,22,23 stroke:#e07b00,stroke-width:3px
 ```
 
-Every morning Claude gets your topics and a list of new essays, then searches the web for the rest. It also gets what you read and how you rated it, so what you read today can change tomorrow's picks. Articles the paper already had are on the list too, as ones to avoid. `fetch.py` adds to that list, including the articles it rejected for being short, old or paid.
+Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. The build container has `fetch.py`, `frontpage.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
 
-`run.sh` starts everything in the chart down to `reader.py`. `fetch.py` and `frontpage.py` run in the `morning-paper` container, with the upstream build. Claude can run in a container of its own (`CLAUDE_CONTAINER`). All traffic from the e-reader and the phone goes through Caddy, including the WebDAV uploads.
-
-The Telegram bot and the automatic update are separate services, and both are optional.
-
-```mermaid
-flowchart TD
-	gh["main on GitHub"] -- "every 5 min" --> deploy["deploy.sh<br/>updates the code,<br/>restarts what changed"]
-	tg["Telegram"] --> bot["bot.py"]
-	deploy --> caddy["paper-web<br/>Caddy"]
-	deploy --> run["run.sh<br/>makes the paper"]
-	deploy --> bot
-	bot -- "/now" --> run
-	bot -- "links" --> shared["Shared feed,<br/>full articles"]
-	run --> caddy
-	shared --> caddy
-	caddy --> kindle["E-reader<br/>News Downloader"]
-```
-
-Shared links skip the curation: the bot fetches the article and puts it straight in a feed. `deploy.sh` waits while a paper is being made.
+The bot and the automatic update are optional. The bot starts a run when you send `/now`, and puts the links you send straight in the Shared feed, without Claude. `deploy.sh` waits while a paper is being made, and restarts only what changed.
 
 ## How a daily run works
 
 `run.sh` runs once a day at 05:15 server time from `morning-paper.timer`. The `/now` command of the Telegram bot also starts it.
+
+```mermaid
+flowchart TD
+	start(["05:15 or /now"]) --> feeds["feeds.py<br/>gets your feeds"]
+	feeds --> curate["curate.sh<br/>asks Claude"]
+	topics[/"Topics, essays,<br/>section limits"/] --> curate
+	curate --> answer{"Any<br/>answer?"}
+	answer -- "yes" --> seen{"Picked on an<br/>earlier day?"}
+	answer -- "no" --> queue["Queue"]
+	seen -- "no" --> queue
+	seen -- "yes" --> drop["Dropped, a<br/>spare fills in"]
+	drop --> queue
+	queue --> fetch["fetch.py<br/>next article"]
+	fetch --> ok{"Fetched, free,<br/>long enough,<br/>not too old?"}
+	ok -- "no, try<br/>a spare" --> fetch
+	ok -- "yes" --> store["Stored with<br/>top comments"]
+	store --> fresh{"New since the<br/>last edition?"}
+	fresh -- "yes" --> front["Front page<br/>and first"]
+	fresh -- "no" --> earlier["Earlier<br/>this week"]
+	front --> epub["EPUB and<br/>paper feed"]
+	earlier --> epub
+	epub --> pages["reader.py<br/>phone pages"]
+	pages --> devices["E-reader<br/>and phone"]
+	devices == "reading,<br/>ratings" ==> next(["Next run:<br/>curate.sh"])
+	store == "picked<br/>before" ==> next
+
+	linkStyle 20,21 stroke:#e07b00,stroke-width:3px
+```
+
+If Claude fails or gives only repeats, the run goes on with what's in the queue, which is usually nothing. The paper then has the stored articles of the last 7 days, under a line that says nothing is new. When the spares run out, a pick that failed leaves a gap. An article rejected as short, old or paid counts as picked before, but one that couldn't be fetched can come back. After a build error, `run.sh` stops and publishes nothing.
 
 Each run does these steps:
 
