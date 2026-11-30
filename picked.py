@@ -36,6 +36,7 @@ class Stored(NamedTuple):
     title: str
     url: str
     in_paper: bool
+    today: bool
 
 
 def key(url: str) -> str:
@@ -56,7 +57,7 @@ def stored(since: float) -> list[Stored]:
             a = json.loads(path.read_text())
             saved = datetime.fromisoformat(a["saved"]).timestamp()
             if saved >= since:
-                found.append(Stored(saved, rules.one_line(a["title"]), a["url"], path.parent.name == "articles"))
+                found.append(Stored(saved, rules.one_line(a["title"]), a["url"], path.parent.name == "articles", rules.is_today(a)))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return sorted(found, reverse=True)
@@ -64,7 +65,7 @@ def stored(since: float) -> list[Stored]:
 
 def blocked(found: list[Stored]) -> list[Stored]:
     """Those that cannot be picked: all but the articles of today. One rejected today would fail again."""
-    return [a for a in found if not (a.in_paper and rules.is_today(a.saved))]
+    return [a for a in found if not (a.in_paper and a.today)]
 
 
 def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
@@ -89,12 +90,26 @@ def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tupl
     return picks, spares, [url for url, _, _ in repeats]
 
 
+def again(picks: list[tuple[str, str]], found: list[Stored]) -> list[tuple[str, str]]:
+    """An article of today keeps its stored URL, so another form of the URL does not store it twice. It also
+    keeps an evergreen section: in a news section the age limit could drop it from the paper."""
+    urls = {key(a.url): a.url for a in found if a.in_paper and a.today}
+    sections, topics = rules.Sections.load(ROOT / "sections.txt"), rules.load_topics(DATA / "topics.tsv")
+    kept = []
+    for url, topic in picks:
+        if key(url) in urls:
+            url = urls[key(url)]
+            before = rules.topic_of(topics, url)
+            if sections.of(before).evergreen and not sections.of(topic).evergreen:
+                topic = before
+        kept.append((url, topic))
+    return kept
+
+
 def save(answer: str) -> bool:
     found = stored(time.time() - URL_DAYS * 86400)
     picks, spares, repeats = parse(answer, {key(a.url) for a in blocked(found)})
-    # An article of today keeps its stored URL, so another form of the URL does not store it again.
-    urls = {key(a.url): a.url for a in found if a.in_paper}
-    picks, spares = ([(urls.get(key(url), url), topic) for url, topic in group] for group in (picks, spares))
+    picks, spares = again(picks, found), again(spares, found)
     for url in repeats:
         print(f"already picked: {rules.one_line(url)}", file=sys.stderr)
     run = int(time.time())

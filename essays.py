@@ -2,8 +2,8 @@
 """Print new essays from the writers in essays.txt, one "title | writer | date | URL" line each, for curate.sh.
 
 Left out: paid posts, videos, articles that the paper had, sites that feeds.txt already sends to
-KOReader, and writers who were in the paper in the last 7 days. The articles of today do not count. The writer comes from the feed, because
-Aeon has many writers on one site and a blog feed often names none.
+KOReader, and writers who were in the paper in the last 7 days. The articles of today do not count. The writer comes
+from the feed, because Aeon has many writers on one site and a blog feed often names none.
 """
 import json
 import re
