@@ -14,30 +14,25 @@ The orange arrows are the feedback: what you read and rated, and what the paper 
 
 ```mermaid
 flowchart TD
-	subgraph net["Internet"]
-		gh["main on<br/>GitHub"]
-		tg["Telegram"]
-		web["Web search<br/>and articles"]
-	end
+	gh["main on GitHub"]
+	tg["Telegram"]
+	settings[/"Your settings<br/>and feeds"/]
 
-	subgraph jobs["Your server: systemd"]
+	subgraph jobs["Server: systemd"]
 		deploy["deploy.sh<br/>every 5 min"]
 		bot["bot.py"]
 		timer["Daily timer"]
-		run["run.sh<br/>curate.sh"]
+		run["run.sh"]
 	end
 
-	subgraph boxes["Your server: containers"]
-		claude["Claude CLI"]
-		build["Build<br/>container"]
+	subgraph work["Server: one run"]
+		claude["Claude CLI<br/>web search"]
+		build["Build container<br/>fetch, EPUB"]
+	end
+
+	subgraph serve["Server: files and Caddy"]
+		www["www/<br/>editions, feeds"]
 		caddy["paper-web<br/>Caddy"]
-		dav["paper-dav<br/>WebDAV"]
-	end
-
-	subgraph files["Your server: files"]
-		settings["Settings"]
-		www["www/"]
-		data["data/"]
 	end
 
 	subgraph devices["Where you read"]
@@ -45,32 +40,34 @@ flowchart TD
 		phone["Phone<br/>web app"]
 	end
 
+	subgraph back["Server: what comes back"]
+		dav["paper-dav<br/>WebDAV"]
+		log["Caddy's<br/>reading log"]
+		data["data/"]
+	end
+
 	gh --> deploy
 	tg --> bot
-	deploy -- "update" --> run
-	deploy -- "restart" --> bot
-	deploy -- "restart" --> caddy
+	settings --> run
+	deploy --> run
+	deploy --> bot
 	timer --> run
 	bot -- "/now" --> run
-	settings --> run
 	run --> claude
-	run --> build
-	web <--> claude
-	web --> build
-	run -- "editions, feeds" --> www
-	bot -- "shared links" --> www
+	claude -- "picks" --> build
+	build -- "edition" --> www
+	bot -- "shared<br/>links" --> www
 	www --> caddy
 	caddy --> kindle
 	caddy --> phone
-	build == "articles" ==> data
-	kindle == "statistics,<br/>ratings" ==> caddy
-	phone == "sessions,<br/>ratings" ==> caddy
-	caddy ==> dav
+	kindle == "statistics,<br/>ratings" ==> dav
+	phone == "sessions,<br/>ratings" ==> log
 	dav ==> data
-	caddy == "log" ==> data
-	data == "reading, ratings,<br/>earlier picks" ==> run
+	log ==> data
+	build == "articles" ==> data
+	data == "reading, ratings,<br/>picked before" ==> run
 
-	linkStyle 17,18,19,20,21,22,23 stroke:#e07b00,stroke-width:3px
+	linkStyle 14,15,16,17,18,19 stroke:#e07b00,stroke-width:3px
 ```
 
 Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. The build container has `fetch.py`, `frontpage.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
@@ -85,7 +82,7 @@ The bot and the automatic update are optional. The bot starts a run when you sen
 flowchart TD
 	start(["05:15 or /now"]) --> feeds["feeds.py<br/>gets your feeds"]
 	feeds --> curate["curate.sh<br/>asks Claude"]
-	topics[/"Topics, essays,<br/>section limits"/] --> curate
+	topics[/"Topics, essays,<br/>reading, ratings,<br/>picked before"/] --> curate
 	curate --> answer{"Any<br/>answer?"}
 	answer -- "yes" --> seen{"Picked on an<br/>earlier day?"}
 	answer -- "no" --> queue["Queue"]
@@ -96,7 +93,7 @@ flowchart TD
 	fetch --> ok{"Fetched, free,<br/>long enough,<br/>not too old?"}
 	ok -- "no, try<br/>a spare" --> fetch
 	ok -- "yes" --> store["Stored with<br/>top comments"]
-	store --> fresh{"New since the<br/>last edition?"}
+	store --> fresh{"New, or picked<br/>again today?"}
 	fresh -- "yes" --> front["Front page<br/>and first"]
 	fresh -- "no" --> earlier["Earlier<br/>this week"]
 	front --> epub["EPUB and<br/>paper feed"]
