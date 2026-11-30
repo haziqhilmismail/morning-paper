@@ -5,7 +5,8 @@ Upstream draws its front page as JPEG blocks with gray text, which is hard to re
 which KOReader cannot restyle. This page is XHTML with all text black, the edition's own fonts
 and grayscale photos at their own aspect ratio. The lead is the story Claude ranked first in the
 newest curation, and the sections are its topics (curate.sh writes both to DATA/topics.tsv).
-Articles stored after the newest edition came out are new and come first. The others follow in the contents
+Articles stored after the newest edition came out, and articles of today that this run picked again, are
+new and come first. The others follow in the contents
 under their own heading, and the front page has only a link to them.
 If this page fails, upstream's own front page goes in the EPUB.
 Usage: frontpage.py [upstream build arguments]. run.sh runs it in the morning-paper image,
@@ -14,6 +15,7 @@ where upstream is at /app.
 import html
 import importlib.util
 import io
+import os
 import re
 import sys
 import textwrap
@@ -106,6 +108,15 @@ def total_time(minutes: int) -> str:
 def last_published(editions: Path) -> float:
     """When the newest edition came out. An article stored after that is in no edition, so it is new."""
     return max((p.stat().st_mtime for p in editions.glob("[!.]*.epub")), default=0)
+
+
+def split(articles: list[dict], last: float, again: set[str]) -> tuple[list[dict], list[dict]]:
+    """(new, earlier). New: stored after the newest edition, or stored today and picked again by this run."""
+    new, earlier = [], []
+    for a in articles:
+        saved = datetime.fromisoformat(a["saved"]).timestamp()
+        (new if saved > last or (a["url"] in again and rules.is_today(saved)) else earlier).append(a)
+    return new, earlier
 
 
 def mark_earlier(epub, book, n_new: int) -> None:
@@ -299,15 +310,12 @@ def main() -> int:
     spec = importlib.util.spec_from_file_location("kobo_digest_build", "/app/scripts/kobo-digest-build.py")
     kdb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kdb)
-    fetch.patch(kdb, rules.Sections.load(SECTIONS))
+    again = fetch.patch(kdb, rules.Sections.load(SECTIONS))
     build_epub, cover = kdb.build_epub, kdb.generate_cover
     image_front_page, write_epub = kdb.build_front_page, kdb.epub.write_epub
 
     def build(articles):
-        last = last_published(EDITIONS)
-        new, earlier = [], []
-        for a in articles:
-            (new if datetime.fromisoformat(a["saved"]).timestamp() > last else earlier).append(a)
+        new, earlier = split(articles, last_published(EDITIONS), again)
         front = new or earlier
         tagline = kdb.PAPER_TAGLINE if new else "No new articles. These are from earlier this week."
         foot = f' · <a href="art_{len(new)}.xhtml">{len(earlier)} from earlier this week</a>' if new and earlier else ""
@@ -357,4 +365,10 @@ if __name__ == "__main__":
     assert book.toc == (chapters[0], ((EARLIER, "art_1.xhtml"), chapters[1:]))
     assert [EARLIER + "</b>" in c.content for c in chapters] == [False, True, True]
     assert all(f"<h2>{EARLIER}</h2>" + row.format(j) in c.content for c, j in zip(chapters, (1, 2, 1)))
+    day = os.environ.get("PAPER_DAY")
+    os.environ["PAPER_DAY"] = "2026-11-30"
+    saved = {"a": "2026-11-30T06:00", "b": "2026-11-30T07:00", "c": "2026-11-29T06:00", "d": "2026-12-01T00:03"}
+    parts = split([{"url": u, "saved": s} for u, s in saved.items()], datetime(2026, 11, 30, 8).timestamp(), {"a", "c"})
+    assert [[a["url"] for a in p] for p in parts] == [["a", "d"], ["b", "c"]]
+    os.environ.pop("PAPER_DAY") if day is None else os.environ.update(PAPER_DAY=day)
     sys.exit(main())
