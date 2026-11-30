@@ -20,6 +20,61 @@
 		navigator.sendBeacon(new URL(`log?${q}`, base));
 	}
 
+	// Likes and dislikes stay in their own key, read again for each change: a page that the browser keeps in memory
+	// would write old values over new ones. A rating is sent when the server answers 204, else it waits here.
+	const RATINGS = "paper-ratings";
+	let memory = {};
+	const ratings = () => { try { return JSON.parse(localStorage.getItem(RATINGS)) || memory; } catch { return memory; } };
+	const keep = (all) => {
+		memory = Object.fromEntries(Object.entries(all).filter(([, it]) => Date.now() / 1000 - it.at < 180 * 86400));
+		try { localStorage.setItem(RATINGS, JSON.stringify(memory)); } catch {}
+	};
+	async function flush() {
+		for (const [u, { r, at, sent }] of Object.entries(ratings())) {
+			if (sent) continue;
+			try {
+				const res = await fetch(new URL(`log?${new URLSearchParams({ u, r, at })}`, base), { method: "POST", keepalive: true });
+				if (res.status !== 204) continue;
+			} catch { break; }
+			const all = ratings();
+			if (all[u]?.at === at) keep({ ...all, [u]: { ...all[u], sent: true } });
+		}
+		dispatchEvent(new Event("rated"));
+	}
+	addEventListener("online", flush);
+	addEventListener("pageshow", flush);
+	addEventListener("visibilitychange", () => { if (!document.hidden) flush(); });
+
+	// The article ends with two paper:// links, which KOReader uses. Here they become buttons.
+	function rateButtons(box) {
+		const url = new URLSearchParams(box.querySelector("a").getAttribute("href").split("?")[1]).get("u");
+		const status = document.createElement("span");
+		status.setAttribute("role", "status");
+		const buttons = ["like", "dislike"].map((value) => {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.textContent = value === "like" ? "Like" : "Dislike";
+			b.addEventListener("click", () => {
+				const all = ratings();
+				keep({ ...all, [url]: { r: all[url]?.r === value ? "none" : value, at: Date.now() / 1000 } });
+				show();
+				flush();
+			});
+			return b;
+		});
+		const show = () => {
+			const mine = ratings()[url];
+			buttons[0].setAttribute("aria-pressed", mine?.r === "like");
+			buttons[1].setAttribute("aria-pressed", mine?.r === "dislike");
+			status.textContent = !mine ? "" : !mine.sent ? "Saved here, not sent yet" : mine.r === "none" ? "Rating removed" : "Saved";
+		};
+		box.removeAttribute("style");
+		box.replaceChildren(...buttons, status);
+		addEventListener("rated", show);
+		addEventListener("pageshow", show);
+		show();
+	}
+
 	// The next page can take a moment to load, so mark the link that was tapped at once.
 	addEventListener("click", (e) => {
 		const a = e.target.closest?.("a[href]");
@@ -38,6 +93,8 @@
 			const it = (data.items[`${page[1]}/${page[2]}`] ||= {
 				title: document.title.replace(/\s*\(\d+ min\)$/, ""), edition: page[1], seconds: 0, progress: 0, pos: 0,
 			});
+			const rate = [...document.querySelectorAll("main > .rate")].at(-1);
+			if (rate?.querySelector("a")) rateButtons(rate);
 			const bar = document.createElement("div");
 			bar.className = "progress";
 			document.body.append(bar);

@@ -23,7 +23,7 @@ mkdir -p www/editions
 py() {
   docker run --rm --memory 1g --user "$(id -u):$(id -g)" \
     -v "$PWD/upstream:/app:ro" -v "$PWD/data:/data" -v "$PWD/config.json:/config.json:ro" \
-    -v "$PWD/frontpage.py:/frontpage.py:ro" -v "$PWD/www/editions:/editions:ro" \
+    -v "$PWD/frontpage.py:/frontpage.py:ro" -v "$PWD/footer.py:/footer.py:ro" -v "$PWD/www/editions:/editions:ro" \
     -e KOBO_PAPER_CONFIG=/config.json -e TZ morning-paper python "$@"
 }
 
