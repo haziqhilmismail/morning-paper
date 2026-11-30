@@ -25,6 +25,8 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageOps
 
+from footer import footer
+
 MAX_ITEMS = 6  # stories under the lead; the rest stay in the contents
 MIN_PHOTO_WIDTH = 300  # smaller images are icons and logos
 LEAD_BOX, ITEM_BOX = (1000, 560), (500, 180)
@@ -130,6 +132,13 @@ def mark_earlier(epub, book, n_new: int) -> None:
         first = n_new + (i == n_new)
         row = f"<p style='margin:.4em 0'><a href='art_{first}.xhtml'>"
         ch.content = body + more + links.replace(row, f"<h2>{EARLIER}</h2>{row}", 1)
+
+
+def add_footers(book, articles: list[dict]) -> None:
+    """The like and dislike links at the end of each article. articles[i] is the chapter art_i.xhtml."""
+    for ch, a in zip(book.toc, articles, strict=True):
+        body, more, links = ch.content.rpartition("<hr/><h2>More in this edition</h2>")
+        ch.content = body + footer(a["url"]) + more + links
 
 
 def by_importance(stories: list[dict]) -> list[dict]:
@@ -319,6 +328,7 @@ def main() -> int:
                 return image_front_page(book, front)
 
         def write(path, book):
+            add_footers(book, new + earlier)
             mark_earlier(kdb.epub, book, len(new))
             write_epub(path, book)
 
@@ -344,9 +354,11 @@ if __name__ == "__main__":
     assert lead_photo_height(lead, first) == 447
     assert lead_photo_height({"title": "x " * 200, "dek": ""}, first) == 200
     row = "<p style='margin:.4em 0'><a href='art_{}.xhtml'>"
-    chapters = [SimpleNamespace(file_name=f"art_{i}.xhtml", content="<body><h2>More in this edition</h2>" + "".join(
+    chapters = [SimpleNamespace(file_name=f"art_{i}.xhtml", content="<body><hr/><h2>More in this edition</h2>" + "".join(
         row.format(j) for j in range(3) if j != i)) for i in range(3)]
     book = SimpleNamespace(toc=tuple(chapters))
+    add_footers(book, [{"url": f"https://a.com/{i}"} for i in range(3)])
+    assert all(0 < c.content.find(f"like?u=https%3A%2F%2Fa.com%2F{i}") < c.content.find("<hr/><h2>More") for i, c in enumerate(chapters))
     mark_earlier(SimpleNamespace(Section=lambda title, href: (title, href)), book, 1)
     assert book.toc == (chapters[0], ((EARLIER, "art_1.xhtml"), chapters[1:]))
     assert [EARLIER + "</b>" in c.content for c in chapters] == [False, True, True]

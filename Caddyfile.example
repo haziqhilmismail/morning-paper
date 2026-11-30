@@ -27,7 +27,7 @@
 		X-Robots-Tag "noindex, nofollow"
 		Cache-Control "no-cache"
 	}
-	# Reading sessions: progress.js sends one request to /read/log per session, and only those are logged.
+	# Reading sessions and ratings: progress.js sends them to /read/log, and only those requests are logged.
 	# curate.sh reads the log, and the Telegram bot names the devices (/devices).
 	log {
 		output file /logs/reading.log {
