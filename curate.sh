@@ -57,7 +57,7 @@ for title, sec, prog in sorted(seen.values(), key=lambda v: -v[1])[:15]:
         print(f"{title} | Morning Paper web reader, {prog}% read | {sec // 60}")
 PY
   echo; echo "PICKED BEFORE (title | URL, last 14 days):"
-  python3 picked.py list || true
+  python3 picked.py list || echo "no list of earlier picks" >&2
 } | "${claude[@]}" -p "$instructions" --model opus --tools "WebSearch,WebFetch" --allowedTools "WebSearch,WebFetch" \
       --permission-mode default --strict-mcp-config \
   | python3 picked.py drop \

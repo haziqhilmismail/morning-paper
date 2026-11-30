@@ -17,8 +17,8 @@ git -C upstream checkout -q eef60f736a827b4a49245299928b862e92552513
 
 docker build -q -t morning-paper . >/dev/null
 
-# frontpage.py runs the upstream build with a text front page in place of the image one. It reads the
-# published editions to know which articles are new. Docker makes a missing bind-mount folder as root.
+# frontpage.py runs the upstream build with a text front page in place of the image one. It compares
+# with the newest edition to know which articles are new. Docker makes a missing bind-mount folder as root.
 mkdir -p www/editions
 py() {
   docker run --rm --memory 1g --user "$(id -u):$(id -g)" \

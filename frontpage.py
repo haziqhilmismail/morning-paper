@@ -5,7 +5,7 @@ Upstream draws its front page as JPEG blocks with gray text, which is hard to re
 which KOReader cannot restyle. This page is XHTML with all text black, the edition's own fonts
 and grayscale photos at their own aspect ratio. The lead is the story Claude ranked first in the
 newest curation, and the sections are its topics (curate.sh writes both to DATA/topics.tsv).
-Articles that no published edition has are new and come first. The others follow in the contents
+Articles stored after the newest edition came out are new and come first. The others follow in the contents
 under their own heading, and the front page has only a link to them.
 If this page fails, upstream's own front page goes in the EPUB.
 Usage: frontpage.py [upstream build arguments]. run.sh runs it in the morning-paper image,
@@ -18,10 +18,10 @@ import re
 import sys
 import textwrap
 import urllib.request
-import zipfile
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 from PIL import Image, ImageOps
 
@@ -97,11 +97,6 @@ def total_time(minutes: int) -> str:
     return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
 
 
-def href(url: str) -> str:
-    """A URL that survives upstream's unescaped href='...', so it reads back the same from an edition."""
-    return url.replace("&amp;", "&").replace("'", "%27")
-
-
 def load_topics(path: Path) -> dict[str, tuple[str, int, int]]:
     """url -> (topic, curation run, rank in that run). A URL picked again keeps its newest line."""
     topics = {}
@@ -109,26 +104,15 @@ def load_topics(path: Path) -> dict[str, tuple[str, int, int]]:
         for line in path.read_text().splitlines():
             try:
                 url, topic, run, rank = line.split("\t")
-                topics[href(url)] = (" ".join(re.sub(r"[^\w &'/-]", " ", topic).split())[:30], int(run), int(rank))
+                topics[url] = (" ".join(re.sub(r"[^\w &'/-]", " ", topic).split())[:30], int(run), int(rank))
             except ValueError:
                 continue
     return topics
 
 
-def published_urls(editions: Path) -> set[str]:
-    """The article URLs in the published editions, from the source link that upstream puts on each article."""
-    urls = set()
-    for path in editions.glob("[!.]*.epub"):
-        try:
-            with zipfile.ZipFile(path) as z:
-                for name in z.namelist():
-                    if re.search(r"/art_\d+\.xhtml$", name):
-                        link = re.search(r'<a href="([^"]*)">source</a>', z.read(name).decode())
-                        if link:
-                            urls.add(html.unescape(link[1]))
-        except (OSError, ValueError, zipfile.BadZipFile) as e:
-            print(f"published articles: cannot read {path.name} ({type(e).__name__})")
-    return urls
+def last_published(editions: Path) -> float:
+    """When the newest edition came out. An article stored after that is in no edition, so it is new."""
+    return max((p.stat().st_mtime for p in editions.glob("[!.]*.epub")), default=0)
 
 
 def mark_earlier(epub, book, n_new: int) -> None:
@@ -212,7 +196,7 @@ def photo(url: str | None, box: tuple[int, int], user_agent: str) -> "Image.Imag
     return ImageOps.grayscale(flat)
 
 
-def render(stories: list[dict], lead: dict, screens: list[list], more: int, earlier: str, paper: tuple[str, str, str], today: datetime) -> str:
+def render(stories: list[dict], lead: dict, screens: list[list], foot: str, paper: tuple[str, str, str], today: datetime) -> str:
     title, tagline, edition = paper
     e = html.escape
     count = Counter(s["topic"] for s in stories)
@@ -232,7 +216,6 @@ def render(stories: list[dict], lead: dict, screens: list[list], more: int, earl
             + "".join(item(s, i == len(items) - 1) for i, s in enumerate(items)) + "</div>"
             for t, items in sections)
 
-    more_text = f" · {more} more read{'s' * (more > 1)} in the contents" if more > 0 else ""
     return f"""<html><head></head><body><div class="paper">
 <h1 class="mast">{e(title)}</h1>
 <p class="tag">{e(tagline)}</p>
@@ -248,14 +231,12 @@ def render(stories: list[dict], lead: dict, screens: list[list], more: int, earl
 </div>
 {"".join(f'<table class="cols{" next" * (i > 0)}"><tr><td class="col left">{column(c[0])}</td>'
          f'<td class="col right">{column(c[1])}</td></tr></table>' for i, c in enumerate(screens) if c[0] or c[1])}
-<p class="foot">Tap a headline to open it{more_text}{earlier}</p>
+<p class="foot">Tap a headline to open it{foot}</p>
 </div></body></html>"""
 
 
-def text_front_page(kdb, book, new: list[dict], earlier: list[dict]):
-    """Upstream's build_front_page(book, articles), with only the new articles: new[i] is art_i.xhtml.
-    An edition with no new articles shows the earlier ones and says so."""
-    articles = new or earlier
+def text_front_page(kdb, book, articles: list[dict], tagline: str, foot: str):
+    """A drop-in for upstream's build_front_page(book, articles): articles[i] is art_i.xhtml."""
     epub = kdb.epub
     topics = load_topics(kdb.BASE / "topics.tsv")
     stories, running = [], 0
@@ -289,10 +270,11 @@ def text_front_page(kdb, book, new: list[dict], earlier: list[dict]):
     lead["dek"] = dek(lead["html"], 2, 220)
     if not add_photo(lead, (LEAD_BOX[0], lead_photo_height(lead, picked[:2]))):
         lead["dek"] = dek(lead["html"], 4, 420)
-    tagline = kdb.PAPER_TAGLINE if new else f"No new articles. {EARLIER}:"
-    link = (f' · <a href="art_{len(new)}.xhtml">{len(earlier)} from earlier this week</a>' if new and earlier else "")
+    more = len(stories) - 1 - len(picked)
+    if more > 0:
+        foot = f" · {more} more read{'s' * (more > 1)} in the contents{foot}"
     paper = (kdb.PAPER_TITLE, tagline, kdb.EDITION_FILE.read_text().strip())
-    page_html = render(stories, lead, screens, len(stories) - 1 - len(picked), link, paper, datetime.now())
+    page_html = render(stories, lead, screens, foot, paper, datetime.now())
 
     faces = [("Masthead", "normal", kdb.MAST_FONT), ("PT Serif", "normal", kdb.SERIF_R), ("PT Serif", "bold", kdb.SERIF_B)]
     fonts = [(family, weight, Path(p)) for family, weight, p in faces if Path(p).exists()]
@@ -321,24 +303,26 @@ def main() -> int:
     image_front_page, write_epub = kdb.build_front_page, kdb.epub.write_epub
 
     def build(articles):
-        published = published_urls(EDITIONS)
+        last = last_published(EDITIONS)
         new, earlier = [], []
         for a in articles:
-            a = {**a, "url": href(a["url"])}
-            (earlier if a["url"] in published else new).append(a)
+            (new if datetime.fromisoformat(a["saved"]).timestamp() > last else earlier).append(a)
+        front = new or earlier
+        tagline = kdb.PAPER_TAGLINE if new else "No new articles. These are from earlier this week."
+        foot = f' · <a href="art_{len(new)}.xhtml">{len(earlier)} from earlier this week</a>' if new and earlier else ""
 
         def front_page(book, _):
             try:
-                return text_front_page(kdb, book, new, earlier)
+                return text_front_page(kdb, book, front, tagline, foot)
             except Exception as e:
                 kdb.log(f"text front page failed ({type(e).__name__}: {e}); using the image front page")
-                return image_front_page(book, new or earlier)
+                return image_front_page(book, front)
 
         def write(path, book):
             mark_earlier(kdb.epub, book, len(new))
             write_epub(path, book)
 
-        kdb.generate_cover = lambda _: cover(new or earlier)
+        kdb.generate_cover = lambda _: cover(front)
         kdb.build_front_page = front_page
         kdb.epub.write_epub = write
         kdb.log(f"{len(new)} new article(s), {len(earlier)} from earlier editions")
@@ -359,4 +343,12 @@ if __name__ == "__main__":
     first = [{"title": "Are mental illnesses universal, or are they culturally specific?", "photo": ("", 0, 180)}]
     assert lead_photo_height(lead, first) == 447
     assert lead_photo_height({"title": "x " * 200, "dek": ""}, first) == 200
+    row = "<p style='margin:.4em 0'><a href='art_{}.xhtml'>"
+    chapters = [SimpleNamespace(file_name=f"art_{i}.xhtml", content="<body><h2>More in this edition</h2>" + "".join(
+        row.format(j) for j in range(3) if j != i)) for i in range(3)]
+    book = SimpleNamespace(toc=tuple(chapters))
+    mark_earlier(SimpleNamespace(Section=lambda title, href: (title, href)), book, 1)
+    assert book.toc == (chapters[0], ((EARLIER, "art_1.xhtml"), chapters[1:]))
+    assert [EARLIER + "</b>" in c.content for c in chapters] == [False, True, True]
+    assert all(f"<h2>{EARLIER}</h2>" + row.format(j) in c.content for c, j in zip(chapters, (1, 2, 1)))
     sys.exit(main())
