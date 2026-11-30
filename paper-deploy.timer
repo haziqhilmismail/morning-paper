@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for a new commit of the morning paper every 5 minutes
+
+[Timer]
+# Not on :00, :05, :10 ..., where the daily run starts.
+OnCalendar=*:2/5
+
+[Install]
+WantedBy=timers.target
