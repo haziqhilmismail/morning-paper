@@ -10,7 +10,7 @@ Based on [jstriblet/kobo-morning-paper](https://github.com/jstriblet/kobo-mornin
 
 ## Architecture
 
-The orange arrows are the feedback: what you read and rated, and what the paper already had, go into the next run. They change the picks, and an article you rated or finished leaves the paper the next day.
+The orange arrows are the feedback: what you read and rated, and what the paper already had, go into the next run. They change the picks, and an article you rated, or finished on the phone, leaves the paper the next day.
 
 ```mermaid
 flowchart TD
@@ -64,12 +64,12 @@ flowchart TD
 	log ==> data
 	build == "articles" ==> data
 	data == "reading, ratings,<br/>picked before" ==> run
-	data == "reading,<br/>ratings" ==> hidden
+	data == "ratings,<br/>phone reading" ==> hidden
 
 	linkStyle 15,16,17,18,19,20,21 stroke:#e07b00,stroke-width:3px
 ```
 
-Everything except the two devices, Telegram and GitHub runs on your server. `paper-web`, `paper-dav` and the build run in Docker, and systemd starts the rest. Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. `hidden.py` runs on the host right before the build and writes `data/hidden.json`. The build container has `fetch.py`, `frontpage.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
+Everything except the two devices, Telegram and GitHub runs on your server. `paper-web`, `paper-dav` and the build run in Docker, and systemd starts the rest. Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. `hidden.py` runs on the host right before the build and writes `data/hidden.json`. It uses your ratings and the phone log, and the e-reader's page statistics only for editions made before **This week**. The build container has `fetch.py`, `frontpage.py`, `week.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
 
 The bot and the automatic update are optional. The bot starts a run when you send `/now`, and puts the links you send straight in the Shared feed, without Claude. `deploy.sh` waits while a paper is being made, and restarts the bot or the containers only when their files changed.
 
@@ -98,17 +98,20 @@ flowchart TD
 	fresh -- "no" --> hide{"On the list,<br/>not from today?"}
 	hide -- "no" --> earlier["Earlier<br/>this week"]
 	hide -- "yes" --> gone["frontpage.py<br/>leaves it out"]
-	front --> epub["EPUB and<br/>paper feed"]
-	earlier --> epub
+	front --> week["week.py<br/>This week page"]
+	earlier --> week
+	week --> epub["EPUB and<br/>paper feed"]
 	epub --> pages["reader.py<br/>phone pages"]
 	pages --> devices["E-reader<br/>and phone"]
 	devices == "reading,<br/>ratings" ==> next(["Next run"])
 	store == "picked<br/>before" ==> next
 
-	linkStyle 23,24 stroke:#e07b00,stroke-width:3px
+	linkStyle 24,25 stroke:#e07b00,stroke-width:3px
 ```
 
-If Claude fails or gives only repeats, the run goes on with what's in the queue, which is usually nothing. The paper then has the stored articles of the last 7 days that `hidden.py` left in, under a line that says nothing is new. When the spares run out, a pick that failed leaves a gap. An article rejected as short, old or paid counts as picked before, but one that couldn't be fetched can come back. If nothing at all is left to show, or the build fails, `run.sh` stops and publishes nothing.
+If Claude fails or gives only repeats, the run goes on with what's in the queue, which is usually nothing. The paper then has the stored articles of the last 7 days that aren't on `hidden.py`'s list, under a line that says nothing is new. When the spares run out, a pick that failed leaves a gap. An article rejected as short, old or paid counts as picked before, but one that couldn't be fetched can come back. If nothing at all is left to show, or the build fails, `run.sh` stops and publishes nothing.
+
+`week.py` makes **This week**, a list of every article in the edition with small photos, which it keeps in `data/thumbs`. The contents have the front page, This week and the new articles, and KOReader shows the earlier ones closed under the last entry. If This week fails, the edition comes out without it.
 
 Each run does these steps:
 
