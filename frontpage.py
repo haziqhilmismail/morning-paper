@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageOps
 
+import comments
 import fetch
 import rules
 from footer import footer
@@ -125,10 +126,10 @@ def mark_earlier(epub, book, n_new: int) -> None:
 
 
 def add_footers(book, articles: list[dict]) -> None:
-    """The like and dislike links at the end of each article. articles[i] is the chapter art_i.xhtml."""
+    """The reader comments and the like and dislike links at the end of each article. articles[i] is the chapter art_i.xhtml."""
     for ch, a in zip(book.toc, articles, strict=True):
         body, more, links = ch.content.rpartition("<hr/><h2>More in this edition</h2>")
-        ch.content = body + footer(a["url"]) + more + links
+        ch.content = body + comments.block(a.get("comments", [])) + footer(a["url"]) + more + links
 
 
 def by_importance(stories: list[dict]) -> list[dict]:
@@ -348,7 +349,9 @@ if __name__ == "__main__":
     chapters = [SimpleNamespace(file_name=f"art_{i}.xhtml", content="<body><hr/><h2>More in this edition</h2>" + "".join(
         row.format(j) for j in range(3) if j != i)) for i in range(3)]
     book = SimpleNamespace(toc=tuple(chapters))
-    add_footers(book, [{"url": f"https://a.com/{i}"} for i in range(3)])
+    add_footers(book, [{"url": f"https://a.com/{i}", "comments": [{"author": "A", "text": "Hi"}] * i} for i in range(3)])
+    assert [c.content.count("Hi") for c in chapters] == [0, 1, 2] and "Reader comments" not in chapters[0].content
+    assert 0 < chapters[1].content.find("<hr/><h2>Reader comments") < chapters[1].content.find("like?u=")
     assert all(0 < c.content.find(f"like?u=https%3A%2F%2Fa.com%2F{i}") < c.content.find("<hr/><h2>More") for i, c in enumerate(chapters))
     mark_earlier(SimpleNamespace(Section=lambda title, href: (title, href)), book, 1)
     assert book.toc == (chapters[0], ((EARLIER, "art_1.xhtml"), chapters[1:]))
