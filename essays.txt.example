@@ -1,0 +1,6 @@
+# name url : essays by individual writers, as candidates for the evergreen sections in sections.txt.
+# RSS feeds only, not Atom. Do not add a feed that is in feeds.txt: KOReader already gets it.
+aeon https://aeon.co/feed.rss
+psyche https://psyche.co/feed.rss
+marginalian https://www.themarginalian.org/feed/
+raptitude https://www.raptitude.com/feed/

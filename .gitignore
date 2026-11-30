@@ -2,6 +2,8 @@
 Caddyfile
 config.json
 feeds.txt
+essays.txt
+sections.txt
 my-prompt.txt
 koreader/feed_config.lua
 # .gitkeep: Docker makes a missing bind-mount folder (www, data/koreader) as root.
