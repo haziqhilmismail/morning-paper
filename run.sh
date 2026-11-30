@@ -41,6 +41,9 @@ py() {
 python3 feeds.py || echo "some feeds failed"
 ./curate.sh || echo "curation failed or had only repeats; building from the existing queue"
 
+# After the curation, for the newest taps. A failure leaves the file of an earlier day, which hides nothing.
+python3 hidden.py || echo "no articles hidden"
+
 rc=0; py /frontpage.py || rc=$?
 # Upstream clears the queue only when Calibre is on. Every URL is now stored or logged as failed.
 : > data/queue.txt
