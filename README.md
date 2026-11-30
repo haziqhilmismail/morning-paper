@@ -72,7 +72,7 @@ flowchart TD
 
 Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. The build container has `fetch.py`, `frontpage.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
 
-The bot and the automatic update are optional. The bot starts a run when you send `/now`, and puts the links you send straight in the Shared feed, without Claude. `deploy.sh` waits while a paper is being made, and restarts only what changed.
+The bot and the automatic update are optional. The bot starts a run when you send `/now`, and puts the links you send straight in the Shared feed, without Claude. `deploy.sh` waits while a paper is being made, and restarts the bot or the containers only when their files changed.
 
 ## How a daily run works
 
