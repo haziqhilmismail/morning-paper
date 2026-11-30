@@ -5,6 +5,7 @@ feeds.txt
 essays.txt
 sections.txt
 my-prompt.txt
+deploy.local.sh
 koreader/feed_config.lua
 # .gitkeep: Docker makes a missing bind-mount folder (www, data/koreader) as root.
 upstream/

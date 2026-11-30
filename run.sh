@@ -7,7 +7,11 @@ export TZ="${PAPER_TZ:-UTC}"
 export PAPER_DAY=$(date +%F)
 : "${PAPER_URL:?set PAPER_URL in .env}"
 exec 9>data/.lock
-flock -n 9 || { echo "already running"; exit 0; }
+# deploy.sh holds this lock for a moment while it changes files, so wait, then start the new run.sh.
+flock -n 9 || {
+  flock -w 20 9 || { echo "already running"; exit 0; }
+  exec ./run.sh
+}
 
 # The EPUB build comes from jstriblet/kobo-morning-paper (MIT), at the commit this was tested with.
 if [ ! -d upstream ]; then

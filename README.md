@@ -213,6 +213,31 @@ The bot shows a menu with 3 buttons: **📋 Feed**, **🗄 Archive** and **🗞 
 	systemctl --user enable --now paper-bot.service
 	```
 
+## Update the server automatically
+
+This part is optional. `paper-deploy.timer` runs `deploy.sh` every 5 minutes. When `main` on GitHub has a new commit, the script updates your checkout and restarts only what changed: the Telegram bot for `bot.py` and the files it imports, the containers for `compose.yml`. It also updates the systemd units you installed, unless you edited your copy.
+
+```sh
+cp paper-deploy.service paper-deploy.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now paper-deploy.timer
+```
+
+The first run has no record of an earlier deploy, so it restarts everything once.
+
+`deploy.sh` waits for the next tick while a paper is being made. It first checks that the Python and shell files in the new commit parse, and stays on the old commit if they don't. It also refuses to update if you have local edits to tracked files, local commits or another branch checked out. Untracked and ignored files are never touched. If a restart fails, it tries again every 5 minutes.
+
+When a deploy fails, the bot sends you one message (if you set it up). The details are in `journalctl --user -u paper-deploy.service`. A failed `git fetch` only shows up there.
+
+If something else on your server uses these files, put your own restarts in `deploy.local.sh` and make it executable. Git ignores it. It gets the changed file names on stdin, one per line, and a failure counts as a failed restart. Because restarts are retried, it has to be safe to run twice:
+
+```sh
+#!/bin/bash
+if grep -qx 'feeds\.py'; then docker compose --project-directory ~/my-app up -d --force-recreate; fi
+```
+
+To go back to an older commit, stop the timer first, or the next tick moves you forward again. Run `./test_deploy.sh` after you change the script. It uses temporary clones and doesn't touch your server.
+
 ## Configuration reference
 
 ### Variables in `.env`
@@ -239,6 +264,7 @@ The bot shows a menu with 3 buttons: **📋 Feed**, **🗄 Archive** and **🗞 
 | `Caddyfile` | No, copy the `.example` | The web server: the password hash, the WebDAV route and the static files. |
 | `koreader/feed_config.lua` | No, copy the `.example` | The News Downloader feed list for the reader. |
 | `compose.yml` | Yes | The `paper-web` (Caddy) and `paper-dav` (rclone WebDAV) containers. `paper-dav` runs as user `1000:1000`. Change it if your user has another id. |
+| `deploy.local.sh` | No, optional | Extra restarts after an automatic update. |
 | `morning-paper.timer` | Yes | The daily run at 05:15 server time. To use another time zone, add it to `OnCalendar`. |
 
 ### Folders that the scripts make
