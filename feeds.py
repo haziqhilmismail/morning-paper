@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Copy feed N in feeds.txt to www/feeds/N.xml (slots 1-6) without Substack paid-only previews.
+"""Copy feed N in feeds.txt to www/feeds/N.xml (slots 1-6) without paid posts.
 
 KOReader's feed_config.lua lists the fixed slot URLs, so feeds.txt can change without a new
 file on the reader. News Downloader names each folder from the feed's own title, not the URL.
 
-A paid preview's content:encoded ends with a "Read more" link to the post. The feed is
+rules.py tells which posts are paid. The feed is
 edited as text, not re-serialized, so KOReader still finds its literal content:encoded tag.
 """
 import html
@@ -13,10 +13,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import rules
 from footer import footer
 
 ITEM = re.compile(r"<item>.*?</item>", re.S)
-PAID = re.compile(r"Read more\s*</a>\s*</p>\s*\]\]></content:encoded>")
+CONTENT = re.compile(r"<content:encoded>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</content:encoded>", re.S)
 LINK = re.compile(r"<link>(?:<!\[CDATA\[)?\s*(https?://[^<\]\s]+)")
 SLOTS = 6
 # News Downloader rejects a feed with no items, so empty slots share one fixed placeholder
@@ -28,9 +29,14 @@ EMPTY = ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
          '<description>Add a feed to feeds.txt on the server.</description></item></channel></rss>')
 
 
+def is_paid(item: str) -> bool:
+    content = CONTENT.search(item)
+    return bool(content) and rules.paid_post(content[1])
+
+
 def strip_paid(feed: str) -> tuple[str, int]:
-    return ITEM.subn(lambda m: "" if PAID.search(m.group(0)) else m.group(0), feed)[0], \
-        sum(1 for m in ITEM.finditer(feed) if PAID.search(m.group(0)))
+    kept = ITEM.sub(lambda m: "" if is_paid(m[0]) else m[0], feed)
+    return kept, len(ITEM.findall(feed)) - len(ITEM.findall(kept))
 
 
 def add_footers(feed: str) -> str:
@@ -67,9 +73,11 @@ def main(root: Path) -> int:
         tmp = out / f".{slot}.xml"
         tmp.write_text(add_footers(kept), encoding="utf-8")
         tmp.replace(out / f"{slot}.xml")
-        print(f"feed {name} (slot {slot}): dropped {dropped} paid preview(s)")
+        print(f"feed {name} (slot {slot}): dropped {dropped} paid post(s)")
     return 1 if failed else 0
 
 
 if __name__ == "__main__":
+    item = "<item><content:encoded><![CDATA[<p>{}</p>]]></content:encoded></item>"
+    assert strip_paid(item.format("Join to keep reading.") + item.format("Free")) == (item.format("Free"), 1)
     sys.exit(main(Path(__file__).resolve().parent))

@@ -1,0 +1,7 @@
+# max-age-in-days min-words section-name. A section that is not here gets 7 days and 400 words.
+# More than 7 days makes a section evergreen: its articles come from the feeds in essays.txt and the web,
+# stay in the paper for 7 days after they arrive, and do not come back for 90 days.
+90 400 Philosophy
+90 400 Psychology
+90 400 Love
+7 200 Headline
