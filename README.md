@@ -8,38 +8,79 @@ Morning Paper makes one EPUB newspaper each morning from articles that Claude pi
 
 Based on [jstriblet/kobo-morning-paper](https://github.com/jstriblet/kobo-morning-paper) (MIT). That project makes the EPUB. This project adds the curation, the feeds for KOReader's News Downloader, the phone reader and the Telegram bot.
 
-## How a daily run works
+## Architecture
 
-`run.sh` runs once a day at 05:15 server time from `morning-paper.timer`. The `/now` command of the Telegram bot also starts it.
+Orange arrows show what comes back from your reading and changes the next paper.
 
 ```mermaid
 flowchart TD
-	timer["morning-paper.timer<br/>05:15 server time"] --> run
-	bot["bot.py (Telegram)"] -- "/now" --> run
-	bot -- "links you send" --> shared["www/feeds/shared.xml<br/>the Shared feed"]
-
-	subgraph run["run.sh"]
-		direction TB
-		feedspy["feeds.py<br/>feeds.txt to www/feeds/1.xml ... 6.xml"]
-		curate["curate.sh<br/>Claude CLI with web search"]
-		queue["data/queue.txt<br/>about 10 URLs"]
-		build["frontpage.py: upstream build in Docker<br/>with a text front page"]
-		fetch["fetch.py<br/>checks each article, uses spares"]
-		publish["www/editions/*.epub, www/feeds/paper.xml<br/>reader.py: www/read/"]
-		feedspy --> curate --> queue --> fetch --> build --> publish
+	subgraph choose["Collect and choose"]
+		start(["Daily timer or /now<br/>starts run.sh"])
+		feeds["feeds.py<br/>your RSS feeds"]
+		topics[/"Your topics,<br/>section limits"/]
+		essays["essays.py<br/>new essays from<br/>your writers"]
+		curate["curate.sh<br/>Claude CLI, optionally<br/>in its own container"]
+		web(("Web<br/>search"))
+		picked["picked.py<br/>picks and 3 spares"]
 	end
 
-	prompt["my-prompt.txt<br/>your topics"] --> curate
-	stats["data/koreader/statistics.sqlite3<br/>what you read in KOReader"] --> curate
-	writers["essays.txt<br/>essay writers"] --> curate
-	shared --> web
+	start --> curate
+	start --> feeds
+	topics --> curate
+	essays --> curate
+	curate <--> web
+	curate --> picked
+	picked --> fetch["fetch.py<br/>fetch, checks,<br/>spares, comments"]
+	fetch --> front["frontpage.py<br/>text front page,<br/>upstream build"]
+	front --> epub["EPUB edition<br/>and paper feed"]
+	epub --> pages["reader.py<br/>phone pages"]
+	epub --> caddy["paper-web<br/>Caddy"]
+	pages --> caddy
+	feeds --> caddy
 
-	publish --> web["paper-web (Caddy)<br/>password"]
-	web --> koreader["KOReader<br/>News Downloader"]
-	web --> phone["Phone browser<br/>/read/"]
-	koreader -- "reading statistics over WebDAV, /dav" --> web
-	web --> dav["paper-dav (rclone WebDAV)"] --> stats
+	subgraph read["Read"]
+		kindle["E-reader: KOReader<br/>News Downloader"]
+		phone["Phone<br/>web app"]
+	end
+
+	caddy --> kindle
+	caddy --> phone
+	kindle == "statistics sync,<br/>rating plugin" ==> dav["paper-dav<br/>WebDAV files"]
+	phone == "sessions,<br/>ratings" ==> log["Caddy's<br/>reading log"]
+
+	dav ==> taste["reading.py, ratings.py<br/>what you read and rated"]
+	log ==> taste
+	taste == "your taste" ==> curate
+	fetch == "picked<br/>before" ==> curate
+
+	linkStyle 15,16,17,18,19,20 stroke:#e07b00,stroke-width:3px
 ```
+
+Every morning Claude gets your topics and a list of new essays, then searches the web for the rest. It also gets what you read and how you rated it, so what you finish today can change tomorrow's picks. Articles the paper already had are on the list too, as ones to avoid. `fetch.py` adds to that list, including the articles it rejected for being short, old or paid.
+
+`run.sh` starts everything in the chart down to `reader.py`. `fetch.py` and `frontpage.py` run in the `morning-paper` container, with the upstream build. Claude can run in a container of its own (`CLAUDE_CONTAINER`). All traffic from the e-reader and the phone goes through Caddy, including the WebDAV uploads.
+
+The Telegram bot and the automatic update are separate services, and both are optional.
+
+```mermaid
+flowchart TD
+	tg["Telegram"] --> bot["bot.py"]
+	gh["main on GitHub"] -- "every 5 min" --> deploy["deploy.sh<br/>updates the code,<br/>restarts what changed"]
+	deploy --> bot
+	deploy --> run["run.sh<br/>makes the paper"]
+	deploy --> caddy
+	bot -- "/now" --> run
+	bot -- "links" --> shared["Shared feed,<br/>full articles"]
+	run --> caddy["paper-web<br/>Caddy"]
+	shared --> caddy
+	caddy --> kindle["E-reader<br/>News Downloader"]
+```
+
+Shared links skip the curation: the bot fetches the article and puts it straight in a feed. `deploy.sh` waits while a paper is being made.
+
+## How a daily run works
+
+`run.sh` runs once a day at 05:15 server time from `morning-paper.timer`. The `/now` command of the Telegram bot also starts it.
 
 Each run does these steps:
 
@@ -61,19 +102,6 @@ The `paper-web` container serves `www/` behind a password. One News Downloader s
 ### What is this project and what is upstream
 
 `run.sh` clones [jstriblet/kobo-morning-paper](https://github.com/jstriblet/kobo-morning-paper) into `upstream/` at a fixed commit. The upstream code does not change here. It runs in a Docker container that has `upstream/` as a read-only folder.
-
-```mermaid
-flowchart LR
-	subgraph here["This repository"]
-		scripts["run.sh, curate.sh, essays.py, reading.py, picked.py, ratings.py, footer.py<br/>comments.py, feeds.py, rules.py, fetch.py, frontpage.py, reader.py, bot.py"]
-		docker["Dockerfile: the Python image<br/>compose.yml: paper-web, paper-dav"]
-	end
-	subgraph up["upstream/ (MIT)"]
-		builder["scripts/kobo-digest-build.py<br/>fetch, extract, EPUB, cover"]
-	end
-	scripts -- "docker run frontpage.py, /app read-only" --> builder
-	builder -- "data/read-later.epub, data/cover.jpg" --> scripts
-```
 
 ## What you need
 
