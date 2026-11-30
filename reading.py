@@ -89,17 +89,31 @@ def map_editions() -> None:
         tmp.replace(out)
 
 
-def article_at(page: int, total: int, articles: list[list]) -> str | None:
-    """The title of the article on this page, or None near an edge or on the front page."""
+def edge_pages(total: int) -> float:
+    return max(1, EDGE * total)
+
+
+def spans(total: int, articles: list[list]):
+    """(title, first page, end page) of each article."""
     all_lines = sum(n for _, n in articles)
-    edge = max(1, EDGE * total)
     start = FRONT_PAGES + 1
     for title, n in articles:
         end = start + n / all_lines * (total - FRONT_PAGES)
+        yield title, start, end
+        start = end
+
+
+def article_at(page: int, total: int, articles: list[list]) -> str | None:
+    """The title of the article on this page, or None near an edge or on the front page."""
+    edge = edge_pages(total)
+    for title, start, end in spans(total, articles):
         if start + edge <= page < end - edge:
             return title
-        start = end
     return None
+
+
+def page_maps(data: Path) -> dict[str, list]:
+    return {p.stem: json.loads(p.read_text()) for p in data.glob("pages/*.json")}
 
 
 def kindle(since: float, feeds: set[str]) -> tuple[dict, dict]:
@@ -109,7 +123,7 @@ def kindle(since: float, feeds: set[str]) -> tuple[dict, dict]:
     if not path.exists():
         return posts, paper
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    maps = {p.stem: json.loads(p.read_text()) for p in DATA.glob("pages/*.json")}
+    maps = page_maps(DATA)
     try:
         for title, md5, page, total, seconds in db.execute(
                 "SELECT b.title, b.md5, p.page, p.total_pages, p.duration FROM page_stat_data p"
