@@ -50,6 +50,12 @@ Each run does these steps:
 6. `run.sh` copies the EPUB to `www/editions/` and writes `www/feeds/paper.xml`, a feed of the 7 newest editions.
 7. `reader.py` turns each edition into web pages in `www/read/`, for a phone browser.
 
+### How ratings change the picks
+
+`ratings.py` merges the taps from the phone and the e-reader, and the newest tap on an article wins. `curate.sh` gives Claude the result as MY RATINGS, with up to 30 likes and 30 dislikes and at most 5 from one writer or site. A rating stops counting after 90 days.
+
+With fewer than 5 ratings, they only break ties. From 5 on, a writer or site with 2 more dislikes than likes gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 more dislikes than likes, it gets none, whatever the total. Your topics and their shares in `my-prompt.txt` always come first. If you never rate anything, the prompt doesn't change.
+
 The `paper-web` container serves `www/` behind a password. One News Downloader sync in KOReader gets the new edition, your feeds and the links that you shared.
 
 ### What is this project and what is upstream
@@ -59,7 +65,7 @@ The `paper-web` container serves `www/` behind a password. One News Downloader s
 ```mermaid
 flowchart LR
 	subgraph here["This repository"]
-		scripts["run.sh, curate.sh, picked.py, feeds.py<br/>prune_short.py, frontpage.py, reader.py, bot.py"]
+		scripts["run.sh, curate.sh, picked.py, ratings.py, footer.py, feeds.py<br/>prune_short.py, frontpage.py, reader.py, bot.py"]
 		docker["Dockerfile: the Python image<br/>compose.yml: paper-web, paper-dav"]
 	end
 	subgraph up["upstream/ (MIT)"]
@@ -156,6 +162,16 @@ The curation uses the posts and books that you read as 40% of the picks. Without
 2. Open **Tools**, then **Reading statistics**, then **Settings**, then **Cloud sync**. Select the WebDAV storage and its top folder.
 3. Tap **Synchronize now**. The server stores the file at `data/koreader/statistics.sqlite3`.
 
+### Optional: rate articles on the e-reader
+
+Every article, feed post and shared link ends with `[ Like ]` and `[ Dislike ]`. KOReader needs a small plugin to handle those taps. Without it, a tap shows "Invalid or external link" and nothing else happens.
+
+1. Set up the statistics sync above first. The plugin uses the same WebDAV server and login.
+2. Connect the e-reader with a USB cable and copy the folder `koreader/paperrating.koplugin` into `koreader/plugins/` on the reader.
+3. Restart KOReader.
+
+The links are in papers and posts downloaded after you update the server. Tap the same link again to undo a rating. The plugin keeps ratings on the reader and uploads them to `data/koreader/ratings.json` when there's a connection. If the server doesn't answer, the screen can freeze for a few seconds during an upload. If taps do nothing, check that **Ignore external links on tap** is off in KOReader's link settings.
+
 ## Read the paper on your phone
 
 The reader is for your own network only. `paper-web` returns 404 for `/read/` when a request comes through a Cloudflare tunnel (it has a `Cf-Connecting-IP` header). Serve it on a name that only your LAN or Tailscale reaches, for example a reverse proxy on the server for `read.example.com` to `127.0.0.1:8092`. The reader has no password, because an iPhone home-screen app asks for it again on each start. The EPUB files, the feeds and WebDAV still need the password.
@@ -164,7 +180,9 @@ Open `https://read.example.com/read/` in the phone browser. The page lists the e
 
 The reader shows a progress bar on each article and opens it again where you stopped. The editions list shows how many articles of each edition you read to the end. The browser keeps this data.
 
-Each reading session also goes to the server: when you leave an article or the app, the reader sends one request to `/read/log`. `paper-web` writes only these requests to `data/logs/reading.log`, with the time, the device address and the browser. `curate.sh` adds an article to MY READING when your sessions on it add up to one minute or more and you read past 10% of it. Send `/devices` to the Telegram bot to see the devices that you read on and give each one a name.
+Each reading session also goes to the server: when you leave an article or the app, the reader sends one request to `/read/log`. `paper-web` writes only requests to that address to `data/logs/reading.log`, with the time, the device address and the browser. `curate.sh` adds an article to MY READING when your sessions on it add up to one minute or more and you read past 10% of it. Send `/devices` to the Telegram bot to see the devices that you read on and give each one a name.
+
+Each article ends with **Like** and **Dislike** buttons. Tap the other button to change a rating, or the same one to undo it. Without a connection the rating waits in the browser and goes out the next time you open the reader. Ratings also go through `/read/log`, and the server counts only a POST that the browser marks as same-origin, so another website can't rate for you. Browsers send that mark only over HTTPS (or on localhost).
 
 A banner asks you to install the reader as an app. On an iPhone, it tells you to tap **Share** and then **Add to Home Screen**, because Safari has no install prompt for websites. In Chrome and Edge, it shows an **Install** button. If you close the banner, it stays hidden for 7 days. Pages that you opened once also open without a connection.
 

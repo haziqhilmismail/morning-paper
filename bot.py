@@ -21,6 +21,9 @@ from email.utils import format_datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
+import ratings
+from footer import footer
+
 HERE = Path(__file__).resolve().parent
 SHARED = HERE / "data" / "shared.tsv"
 ARCHIVE = HERE / "data" / "archive.tsv"
@@ -125,6 +128,10 @@ def add(rows):
     with ARCHIVE.open("a") as f:
         f.writelines("\t".join(r) + "\n" for r in old)
     write_feed()
+    try:
+        ratings.update()  # so a rating still counts after the link is deleted here
+    except Exception as e:
+        print(f"ratings: {e}", flush=True)
     return old
 
 
@@ -160,7 +167,7 @@ def write_feed():
         text = page(url).read_text(encoding="utf-8") if page(url).exists() else ""
         text = re.sub(r"</?(html|body)\b[^>]*>", "", text)
         text = text.strip() or "<p>The server could not get this article. Open the link on another device.</p>"
-        return f'{text}<p><a href="{html.escape(url)}">{html.escape(url)}</a></p>'.replace("]]>", "]]&gt;")
+        return f'{text}<p><a href="{html.escape(url)}">{html.escape(url)}</a></p>{footer(url)}'.replace("]]>", "]]&gt;")
 
     items = "".join(
         f"<item><title>{html.escape(name(r))}</title><link>{html.escape(r[1])}</link>"
@@ -197,6 +204,8 @@ def sessions():
                 entry = json.loads(line)
                 req = entry["request"]
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(urlparse(req["uri"]).query).items()}
+                if "r" in q:  # a like or dislike, not a session
+                    continue
                 out.append({"ts": entry["ts"], "ip": req.get("client_ip", ""), "ua": (req.get("headers", {}).get("User-Agent") or [""])[0],
                             "device": q.get("d", ""), "title": q.get("t", ""), "seconds": int(q.get("s", 0))})
             except (ValueError, KeyError, TypeError):
