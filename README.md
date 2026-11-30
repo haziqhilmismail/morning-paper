@@ -16,18 +16,17 @@ The orange arrows are the feedback: what you read and rated, and what the paper 
 flowchart TD
 	gh["main on GitHub"]
 	tg["Telegram"]
-	settings[/"Your settings<br/>and feeds"/]
 
 	subgraph jobs["Your server: jobs"]
 		deploy["deploy.sh<br/>every 5 min"]
 		bot["bot.py"]
 		timer["Daily timer"]
-		run["run.sh"]
+		run["run.sh<br/>+ your settings"]
 		claude["Claude CLI<br/>web search"]
 		build["Build container<br/>fetch, EPUB"]
 	end
 
-	subgraph serve["Serve"]
+	subgraph serve["Web"]
 		www["www/<br/>editions, feeds"]
 		caddy["paper-web<br/>Caddy"]
 	end
@@ -45,7 +44,6 @@ flowchart TD
 
 	gh --> deploy
 	tg --> bot
-	settings --> run
 	deploy --> run
 	deploy --> bot
 	timer --> run
@@ -64,7 +62,7 @@ flowchart TD
 	build == "articles" ==> data
 	data == "reading, ratings,<br/>picked before" ==> run
 
-	linkStyle 14,15,16,17,18,19 stroke:#e07b00,stroke-width:3px
+	linkStyle 13,14,15,16,17,18 stroke:#e07b00,stroke-width:3px
 ```
 
 Everything except the two devices, Telegram and GitHub runs on your server. `paper-web`, `paper-dav` and the build run in Docker, and systemd starts the rest. Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. The build container has `fetch.py`, `frontpage.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
