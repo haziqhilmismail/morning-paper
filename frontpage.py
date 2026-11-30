@@ -25,12 +25,14 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 import comments
 import fetch
 import rules
+import week
 from footer import footer
+from week import EARLIER
 
 MAX_ITEMS = 6  # stories under the lead; the rest stay in the contents
 MIN_PHOTO_WIDTH = 300  # smaller images are icons and logos
@@ -46,7 +48,7 @@ LEAD_SCALE, ITEM_SCALE = 0.962, 0.93  # rendered width / photo box width
 FALLBACK_TOPIC = "More reads"
 SECTIONS = Path("/sections.txt")
 EDITIONS = Path("/editions")  # run.sh mounts www/editions here
-EARLIER = "Earlier this week"
+MORE, END = "<hr/><h2>More in this edition</h2>", "</body></html>"  # in each chapter that upstream makes
 
 CSS = """
 body { margin: 0; color: #000; }
@@ -132,28 +134,38 @@ def keep(earlier: list[dict], hide: set[str]) -> list[dict]:
     return [a for a in earlier if rules.is_today(a) or a["url"] not in hide]
 
 
-def mark_earlier(epub, book, n_new: int) -> None:
-    """Put the chapters after the first n_new under the EARLIER heading, in the contents and on the pages."""
-    chapters = list(book.toc)
-    new, earlier = chapters[:n_new], chapters[n_new:]
-    if not earlier:
-        return
-    book.toc = (*new, (epub.Section(EARLIER, href=earlier[0].file_name), earlier))
-    for i, ch in enumerate(chapters):
-        if ch in earlier:
-            ch.content = ch.content.replace("<body>", f"<body><p><b>{EARLIER}</b></p>", 1)
-        # "More in this edition" at the end of each article links every other article in the same order.
-        body, more, links = ch.content.rpartition("<h2>More in this edition</h2>")
-        first = n_new + (i == n_new)
-        row = f"<p style='margin:.4em 0'><a href='art_{first}.xhtml'>"
-        ch.content = body + more + links.replace(row, f"<h2>{EARLIER}</h2>{row}", 1)
+def mark_earlier(book, n_new: int) -> None:
+    """Put EARLIER on the pages of the chapters after the first n_new."""
+    for ch in list(book.toc)[n_new:]:
+        ch.content = ch.content.replace("<body>", f"<body><p><b>{EARLIER}</b></p>", 1)
 
 
 def add_footers(book, articles: list[dict]) -> None:
-    """The reader comments and the like and dislike links at the end of each article. articles[i] is the chapter art_i.xhtml."""
+    """The reader comments and the like and dislike links at the end of each article, in place of upstream's list
+    of the other articles. articles[i] is the chapter art_i.xhtml."""
     for ch, a in zip(book.toc, articles, strict=True):
-        body, more, links = ch.content.rpartition("<hr/><h2>More in this edition</h2>")
-        ch.content = body + comments.block(a.get("comments", [])) + footer(a["url"]) + more + links
+        body, found, _ = ch.content.rpartition(MORE)
+        body = body if found else ch.content.removesuffix(END)
+        ch.content = body + comments.block(a.get("comments", [])) + footer(a["url"]) + END
+
+
+def set_contents(epub, book, this_week, n_new: int) -> None:
+    """The front page, the week chapter (or None) and the new articles. Call it last: the other functions read
+    book.toc by position.
+
+    KOReader takes the chapter title and the pages left from these entries, so the earlier articles need one each.
+    The week chapter lists them, so here they go under the last entry, which KOReader shows closed. It ignores
+    the hidden attribute of EPUB. Without the week chapter they get their own heading."""
+    front, *chapters = book.spine
+    weeks = [this_week] if this_week else []
+    book.spine = [front, *weeks, *chapters]
+    earlier = chapters[n_new:]
+    toc = [epub.Link(front.file_name, "Front page", "front"), *weeks, *chapters[:n_new]]
+    if earlier and weeks:
+        toc[-1] = (toc[-1], earlier)
+    elif earlier:
+        toc.append((epub.Section(EARLIER, href=earlier[0].file_name), earlier))
+    book.toc = tuple(toc)
 
 
 def by_importance(stories: list[dict]) -> list[dict]:
@@ -211,13 +223,7 @@ def photo(url: str | None, box: tuple[int, int], user_agent: str) -> "Image.Imag
         return None
     if im.width < MIN_PHOTO_WIDTH:
         return None
-    if im.mode not in ("RGB", "RGBA", "L", "LA"):
-        im = im.convert("RGBA")
-    im.thumbnail(box, Image.LANCZOS)
-    rgba = im.convert("RGBA")
-    flat = Image.new("RGB", im.size, "white")
-    flat.paste(rgba, mask=rgba)
-    return ImageOps.grayscale(flat)
+    return week.gray(im, box)
 
 
 def render(stories: list[dict], lead: dict, screens: list[list], foot: str, paper: tuple[str, str, str], today: datetime) -> str:
@@ -259,9 +265,8 @@ def render(stories: list[dict], lead: dict, screens: list[list], foot: str, pape
 </div></body></html>"""
 
 
-def text_front_page(kdb, book, articles: list[dict], tagline: str, foot: str):
-    """A drop-in for upstream's build_front_page(book, articles): articles[i] is art_i.xhtml."""
-    epub = kdb.epub
+def to_stories(kdb, articles: list[dict]) -> list[dict]:
+    """articles[i] is art_i.xhtml."""
     topics = rules.load_topics(kdb.BASE / "topics.tsv")
     stories, running = [], 0
     for i, a in enumerate(articles):
@@ -271,6 +276,13 @@ def text_front_page(kdb, book, articles: list[dict], tagline: str, foot: str):
                         "page": 2 + running // 300,  # upstream's page estimate
                         "topic": topic or FALLBACK_TOPIC, "run": run, "rank": rank})
         running += words
+    return stories
+
+
+def text_front_page(kdb, book, articles: list[dict], tagline: str, rest: str, foot: str):
+    """A drop-in for upstream's build_front_page(book, articles): articles[i] is art_i.xhtml."""
+    epub = kdb.epub
+    stories = to_stories(kdb, articles)
     ranked = by_importance(stories)
     lead = ranked[0]
     picked = pick(ranked[1:])
@@ -296,7 +308,7 @@ def text_front_page(kdb, book, articles: list[dict], tagline: str, foot: str):
         lead["dek"] = dek(lead["html"], 4, 420)
     more = len(stories) - 1 - len(picked)
     if more > 0:
-        foot = f" · {more} more read{'s' * (more > 1)} in the contents{foot}"
+        foot = f" · {more} more read{'s' * (more > 1)} in {rest}{foot}"
     paper = (kdb.PAPER_TITLE, tagline, kdb.EDITION_FILE.read_text().strip())
     page_html = render(stories, lead, screens, foot, paper, datetime.now())
 
@@ -318,6 +330,17 @@ def text_front_page(kdb, book, articles: list[dict], tagline: str, foot: str):
     return fp
 
 
+def week_chapter(kdb, book, articles: list[dict], n_new: int):
+    """The list of all articles, or None: an edition without it is better than no edition."""
+    try:
+        stories = [{**s, "topic": s["topic"] if s["run"] else "", "dek": dek(s["html"], 3, 400)}
+                   for s in to_stories(kdb, articles)]
+        return week.chapter(kdb, book, by_importance(stories[:n_new]), stories[n_new:])
+    except Exception as e:
+        kdb.log(f"no week chapter ({type(e).__name__}: {e})")
+        return None
+
+
 def main() -> int:
     sys.path.insert(0, "/app/scripts")  # upstream imports kobo_config from its own folder
     spec = importlib.util.spec_from_file_location("kobo_digest_build", "/app/scripts/kobo-digest-build.py")
@@ -336,18 +359,24 @@ def main() -> int:
         if not front:
             raise SystemExit("no new article, and all earlier ones are rated or read: no edition")
         tagline = kdb.PAPER_TAGLINE if new else "No new articles. These are from earlier this week."
-        foot = f' · <a href="art_{len(new)}.xhtml">{len(earlier)} from earlier this week</a>' if new and earlier else ""
+        this_week = None
 
         def front_page(book, _):
+            nonlocal this_week
+            this_week = week_chapter(kdb, book, new + earlier, len(new))
+            target = f"{week.FILE}#earlier" if this_week else f"art_{len(new)}.xhtml"
+            rest = f'<a href="{week.FILE}">{week.TITLE}</a>' if this_week else "the contents"
+            foot = f' · <a href="{target}">{len(earlier)} from earlier this week</a>' if new and earlier else ""
             try:
-                return text_front_page(kdb, book, front, tagline, foot)
+                return text_front_page(kdb, book, front, tagline, rest, foot)
             except Exception as e:
                 kdb.log(f"text front page failed ({type(e).__name__}: {e}); using the image front page")
                 return image_front_page(book, front)
 
         def write(path, book):
             add_footers(book, new + earlier)
-            mark_earlier(kdb.epub, book, len(new))
+            mark_earlier(book, len(new))
+            set_contents(kdb.epub, book, this_week, len(new))
             write_epub(path, book)
 
         kdb.generate_cover = lambda _: cover(front)
@@ -371,18 +400,26 @@ if __name__ == "__main__":
     first = [{"title": "Are mental illnesses universal, or are they culturally specific?", "photo": ("", 0, 180)}]
     assert lead_photo_height(lead, first) == 447
     assert lead_photo_height({"title": "x " * 200, "dek": ""}, first) == 200
-    row = "<p style='margin:.4em 0'><a href='art_{}.xhtml'>"
-    chapters = [SimpleNamespace(file_name=f"art_{i}.xhtml", content="<body><hr/><h2>More in this edition</h2>" + "".join(
-        row.format(j) for j in range(3) if j != i)) for i in range(3)]
+    chapters = [SimpleNamespace(file_name=f"art_{i}.xhtml", content=f"<html><body>text {i}{more}</body></html>")
+                for i, more in enumerate((MORE + "<a href='art_1.xhtml'>B</a>", MORE, ""))]  # upstream can change
     book = SimpleNamespace(toc=tuple(chapters))
     add_footers(book, [{"url": f"https://a.com/{i}", "comments": [{"author": "A", "text": "Hi"}] * i} for i in range(3)])
     assert [c.content.count("Hi") for c in chapters] == [0, 1, 2] and "Reader comments" not in chapters[0].content
     assert 0 < chapters[1].content.find("<hr/><h2>Reader comments") < chapters[1].content.find("like?u=")
-    assert all(0 < c.content.find(f"like?u=https%3A%2F%2Fa.com%2F{i}") < c.content.find("<hr/><h2>More") for i, c in enumerate(chapters))
-    mark_earlier(SimpleNamespace(Section=lambda title, href: (title, href)), book, 1)
-    assert book.toc == (chapters[0], ((EARLIER, "art_1.xhtml"), chapters[1:]))
+    for i, c in enumerate(chapters):
+        assert c.content.startswith(f"<html><body>text {i}") and f"like?u=https%3A%2F%2Fa.com%2F{i}" in c.content
+        assert "art_" not in c.content and c.content.count(END) == 1 and c.content.endswith(END)
+    mark_earlier(book, 1)
     assert [EARLIER + "</b>" in c.content for c in chapters] == [False, True, True]
-    assert all(f"<h2>{EARLIER}</h2>" + row.format(j) in c.content for c, j in zip(chapters, (1, 2, 1)))
+    fake = SimpleNamespace(Link=lambda *link: link, Section=lambda title, href: (title, href))
+    front, link = SimpleNamespace(file_name="frontpage.xhtml"), ("frontpage.xhtml", "Front page", "front")
+    group = lambda n: ((EARLIER, f"art_{n}.xhtml"), chapters[n:])
+    for this_week, n, toc in (("W", 1, (link, "W", (chapters[0], chapters[1:]))), ("W", 0, (link, ("W", chapters))),
+                              ("W", 3, (link, "W", *chapters)), (None, 1, (link, chapters[0], group(1))),
+                              (None, 0, (link, group(0))), (None, 3, (link, *chapters))):
+        book.spine = [front, *chapters]
+        set_contents(fake, book, this_week, n)
+        assert book.toc == toc and book.spine == [front, *[this_week] * bool(this_week), *chapters]
     now, old = datetime.now().astimezone(), "2020-01-01"
     a, b, c, d = ({"url": u, "saved": now.isoformat(), "day": day} for u, day in zip("abcd", (rules.today(), rules.today(), old, old)))
     assert split([a, b, c], now.timestamp(), {"a", "c"}) == ([a], [b, c])
