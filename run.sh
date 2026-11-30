@@ -49,7 +49,7 @@ rc=0; py /frontpage.py || rc=$?
 : > data/queue.txt
 [ "$rc" -eq 0 ] || exit "$rc"
 # One file per edition, so News Downloader sees each edition as new.
-day=$(date +%F)
+day=$PAPER_DAY
 no=$(cat data/edition.txt)
 name="morning-paper-$day-no$no"
 cp data/cover.jpg "www/editions/.$name.jpg"; mv "www/editions/.$name.jpg" "www/editions/$name.jpg"

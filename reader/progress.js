@@ -119,8 +119,8 @@
 			// Count only time when the page is visible and was used in the last minute, so an open tab does not count.
 			let used = Date.now();
 			let session = 0;
-			let sent = -1;
-			let sentBody = it.body;
+			let sent = "";
+			const reached = () => `${it.progress} ${it.body}`;
 			for (const e of ["scroll", "pointerdown", "keydown", "touchstart"]) addEventListener(e, () => { used = Date.now(); }, { passive: true });
 			addEventListener("scroll", measure, { passive: true });
 			setInterval(() => {
@@ -133,10 +133,9 @@
 			// Leaving the page or the app ends the session. A new session starts when the page shows again.
 			const end = () => {
 				save();
-				if (session || it.progress !== sent || it.body !== sentBody) send(it, page, session);
+				if (session || reached() !== sent) send(it, page, session);
 				session = 0;
-				sent = it.progress;
-				sentBody = it.body;
+				sent = reached();
 			};
 			addEventListener("visibilitychange", () => { if (document.hidden) end(); });
 			addEventListener("pagehide", end);

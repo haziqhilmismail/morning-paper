@@ -124,8 +124,12 @@ def hidden(path: Path) -> set[str]:
     try:
         found = json.loads(path.read_text())
         return set(found["urls"]) if found["day"] == rules.today() else set()
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return set()
+
+
+def keep(earlier: list[dict], hide: set[str]) -> list[dict]:
+    return [a for a in earlier if rules.is_today(a) or a["url"] not in hide]
 
 
 def mark_earlier(epub, book, n_new: int) -> None:
@@ -325,8 +329,7 @@ def main() -> int:
 
     def build(articles):
         new, earlier = split(articles, last_published(EDITIONS), again)
-        hide = hidden(kdb.BASE / "hidden.json")
-        shown = [a for a in earlier if rules.is_today(a) or a["url"] not in hide]
+        shown = keep(earlier, hidden(kdb.BASE / "hidden.json"))
         kdb.log(f"{len(earlier) - len(shown)} rated or read article(s) left out")
         earlier = shown
         front = new or earlier
@@ -383,5 +386,6 @@ if __name__ == "__main__":
     now, old = datetime.now().astimezone(), "2020-01-01"
     a, b, c, d = ({"url": u, "saved": now.isoformat(), "day": day} for u, day in zip("abcd", (rules.today(), rules.today(), old, old)))
     assert split([a, b, c], now.timestamp(), {"a", "c"}) == ([a], [b, c])
+    assert keep([a, c, d], {"a", "c"}) == [a, d]
     assert split([c, d], now.timestamp() - 1, set()) == ([c, d], [])
     sys.exit(main())

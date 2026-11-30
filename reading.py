@@ -73,10 +73,10 @@ def lines_of(page: str) -> int:
     return sum(-(-len(t) // LINE_CHARS) for t in texts)
 
 
-def map_editions() -> None:
-    (DATA / "pages").mkdir(exist_ok=True)
-    for epub in WWW.glob("editions/[!.]*.epub"):
-        out = DATA / "pages" / f"{partial_md5(epub)}.json"
+def map_editions(data: Path = DATA, www: Path = WWW) -> None:
+    (data / "pages").mkdir(exist_ok=True)
+    for epub in www.glob("editions/[!.]*.epub"):
+        out = data / "pages" / f"{partial_md5(epub)}.json"
         if out.exists():
             continue
         with zipfile.ZipFile(epub) as z:
