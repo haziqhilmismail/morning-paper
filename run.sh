@@ -17,16 +17,18 @@ git -C upstream checkout -q eef60f736a827b4a49245299928b862e92552513
 
 docker build -q -t morning-paper . >/dev/null
 
-# frontpage.py runs the upstream build with a text front page in place of the image one.
+# frontpage.py runs the upstream build with a text front page in place of the image one. It compares
+# with the newest edition to know which articles are new. Docker makes a missing bind-mount folder as root.
+mkdir -p www/editions
 py() {
   docker run --rm --memory 1g --user "$(id -u):$(id -g)" \
     -v "$PWD/upstream:/app:ro" -v "$PWD/data:/data" -v "$PWD/config.json:/config.json:ro" \
-    -v "$PWD/frontpage.py:/frontpage.py:ro" \
+    -v "$PWD/frontpage.py:/frontpage.py:ro" -v "$PWD/www/editions:/editions:ro" \
     -e KOBO_PAPER_CONFIG=/config.json -e TZ morning-paper python "$@"
 }
 
 python3 feeds.py || echo "some feeds failed"
-./curate.sh || echo "curation failed; building from the existing queue"
+./curate.sh || echo "curation failed or had only repeats; building from the existing queue"
 
 rc=0; py /frontpage.py || rc=$?
 # Upstream clears the queue only when Calibre is on. Every URL is now stored or logged as failed.
@@ -44,9 +46,9 @@ fi
 day=$(date +%F)
 no=$(cat data/edition.txt)
 name="morning-paper-$day-no$no"
-mkdir -p www/editions
-cp data/read-later.epub "www/editions/.$name.epub"; mv "www/editions/.$name.epub" "www/editions/$name.epub"
 cp data/cover.jpg "www/editions/.$name.jpg"; mv "www/editions/.$name.jpg" "www/editions/$name.jpg"
+# From here on, the articles in this edition are no longer new.
+cp data/read-later.epub "www/editions/.$name.epub"; mv "www/editions/.$name.epub" "www/editions/$name.epub"
 # Keep the 7 newest editions on the server; the reader keeps its own copies.
 ls -1 www/editions/*.epub | sort -V -r | tail -n +8 | sed 's/\.epub$//' | while read -r old; do rm -f "$old.epub" "$old.jpg"; done
 # News Downloader saves a feed link that returns an EPUB as a book, and it needs full URLs.
