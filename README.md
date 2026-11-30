@@ -17,7 +17,7 @@ flowchart TD
 	gh["main on GitHub"]
 	tg["Telegram"]
 
-	subgraph jobs["Your server: jobs"]
+	subgraph jobs["Jobs"]
 		deploy["deploy.sh<br/>every 5 min"]
 		bot["bot.py"]
 		timer["Daily timer"]
