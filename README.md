@@ -27,6 +27,7 @@ flowchart TD
 		fetch["fetch.py<br/>checks each article, uses spares"]
 		publish["www/editions/*.epub, www/feeds/paper.xml<br/>reader.py: www/read/"]
 		feedspy --> curate --> queue --> fetch --> build --> publish
+		hide["hidden.py<br/>leaves out what you rated or finished"] --> build
 	end
 
 	prompt["my-prompt.txt<br/>your topics"] --> curate
@@ -46,9 +47,20 @@ Each run does these steps:
 1. `feeds.py` downloads the feeds in `feeds.txt` to `www/feeds/1.xml` to `www/feeds/6.xml`. It removes paid posts: Substack previews, and posts where the publisher put its own paywall in the text.
 2. `curate.sh` sends your topics, a list of new essays (`essays.py`) and what you read in the last 30 days (`reading.py`) to the Claude CLI. Your topics set how many articles you get, and Claude adds 2 that are like your reading. It picks essays from the list first and searches the web for the rest. It also gets the titles and URLs of earlier picks (14 days, or 90 for essays), and it's told not to give the same article, story or argument again unless something major has changed. If an old URL comes back anyway, `picked.py` drops it. Articles from the same day (in `PAPER_TZ`) don't count. Run `/now` again and Claude can pick them once more, so you still get a full edition. Only the ones that failed the checks today stay out.
 3. Claude returns each URL with a section name, for example `Malaysia`, most important first, plus 3 spares. `picked.py` writes the URLs to `data/queue.txt`, the spares to `data/spares.txt`, and the sections and the order to `data/topics.tsv`.
-4. The upstream build fetches each URL, extracts the text, and makes an EPUB. `fetch.py` checks each article as it arrives. If one can't be fetched, or is too short, too old or behind a paywall, a spare takes its place. The limits come from `sections.txt`. A page counts as paid when it says so (`isAccessibleForFree`), or when its text asks you to join or log in to keep reading. Articles leave the paper 7 days after publication, and essays 7 days after they arrive. `frontpage.py` runs this build and gives it a text front page in black, in place of the upstream front page of images with gray text. The lead story is the one that Claude put first in the newest curation. The other stories are in sections, and a story without a section goes into **More reads**. Only new articles get a place there, and a new article is one fetched after the newest edition in `www/editions/` came out. An article from earlier today that this run picked again is new too, so a second run on the same day has a complete front page. They come first in the contents and in the reading order. Other articles you already got this week, including any from today that weren't picked again, stay in the paper under **Earlier this week**, at the end of the contents. If nothing is new, the front page says so and shows the earlier stories. Each article ends with its top 3 reader comments, under their own heading. `comments.py` gets them from the Substack API (most liked first) or from a WordPress page (in page order), and leaves them out on any other site. The photos are grayscale and show the full image, with no crop. If the text front page fails, the EPUB gets the upstream front page.
+4. The upstream build fetches each URL, extracts the text, and makes an EPUB. `fetch.py` checks each article as it arrives. If one can't be fetched, or is too short, too old or behind a paywall, a spare takes its place. The limits come from `sections.txt`. A page counts as paid when it says so (`isAccessibleForFree`), or when its text asks you to join or log in to keep reading. Articles leave the paper 7 days after publication, and essays 7 days after they arrive. `frontpage.py` runs this build and gives it a text front page in black, in place of the upstream front page of images with gray text. The lead story is the one that Claude put first in the newest curation. The other stories are in sections, and a story without a section goes into **More reads**. Only new articles get a place there, and a new article is one fetched after the newest edition in `www/editions/` came out. An article from earlier today that this run picked again is new too, so a second run on the same day has a complete front page. They come first in the contents and in the reading order. Other articles you already got this week, including any from today that weren't picked again, stay in the paper under **Earlier this week**, at the end of the contents, until you rate or finish them. If nothing is new, the front page says so and shows the earlier stories. Each article ends with its top 3 reader comments, under their own heading. `comments.py` gets them from the Substack API (most liked first) or from a WordPress page (in page order), and leaves them out on any other site. The photos are grayscale and show the full image, with no crop. If the text front page fails, the EPUB gets the upstream front page.
 5. `run.sh` copies the EPUB to `www/editions/` and writes `www/feeds/paper.xml`, a feed of the 7 newest editions.
 6. `reader.py` turns each edition into web pages in `www/read/`, for a phone browser.
+
+### When an article leaves the paper
+
+An article you liked, disliked or finished is gone from the next day's paper. Until then it stays, so `/now` on the same day still shows everything you had that morning. If you undo a rating, the article comes back the next day while it's still in its 7 days, unless you also finished it. `hidden.py` makes the list in `data/hidden.json` right before the build, and the stored article stays on the server, so your ratings and reading still shape the picks.
+
+Finishing is harder to detect than a rating, so the rule prefers to miss one:
+
+- On the phone, you reached the Like and Dislike buttons and spent at least half of the normal reading time (200 words a minute). The first minute of each visit doesn't count, because an open page that nobody touches adds up to a minute.
+- On the e-reader, you opened the article with a link on the front page, and at least 80% of its lines were on pages that you kept open for at least half of their normal reading time, in one go. Every edition with the article counts, but reading the same half twice is still half.
+
+An article always stays until you rate it if it shares its title with another stored article. The same goes for an article under 2 pages long when only the e-reader saw it. If the statistics, the log or the ratings can't be read, that source hides nothing and the paper still comes out. When nothing at all is left to show, there's no edition that day and `run.sh` stops with an error.
 
 ### How ratings change the picks
 
@@ -65,7 +77,7 @@ The `paper-web` container serves `www/` behind a password. One News Downloader s
 ```mermaid
 flowchart LR
 	subgraph here["This repository"]
-		scripts["run.sh, curate.sh, essays.py, reading.py, picked.py, ratings.py, footer.py<br/>comments.py, feeds.py, rules.py, fetch.py, frontpage.py, reader.py, bot.py"]
+		scripts["run.sh, curate.sh, essays.py, reading.py, picked.py, ratings.py, footer.py<br/>comments.py, feeds.py, rules.py, hidden.py, fetch.py, frontpage.py, reader.py, bot.py"]
 		docker["Dockerfile: the Python image<br/>compose.yml: paper-web, paper-dav"]
 	end
 	subgraph up["upstream/ (MIT)"]

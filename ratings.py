@@ -79,8 +79,8 @@ def published(root: Path) -> dict[str, dict]:
     return found
 
 
-def phone_taps(root: Path):
-    """(url, value, time) of each tap in the log. Only a POST from the reader's own pages counts:
+def phone_log(root: Path):
+    """(time, query) of each request in the log. Only a POST from the reader's own pages counts:
     a link, a prefetch or another site can reach /read/log too."""
     for path in root.glob("data/logs/reading*.log*"):  # Caddy compresses the logs that it rolls
         with (gzip.open if path.suffix == ".gz" else open)(path, "rt", errors="replace") as log:
@@ -91,11 +91,20 @@ def phone_taps(root: Path):
                 req = entry["request"]
                 if req["method"] != "POST" or req["headers"].get("Sec-Fetch-Site") != ["same-origin"]:
                     continue
-                q = parse_qs(urlsplit(req["uri"]).query)
-                # A clock that runs ahead must not win over every later tap.
-                yield q["u"][0], q["r"][0], min(float(q["at"][0]), entry["ts"])
-            except (ValueError, KeyError, TypeError, AttributeError):
+                at, q = float(entry["ts"]), parse_qs(urlsplit(req["uri"]).query)
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                 continue
+            yield at, q
+
+
+def phone_taps(root: Path):
+    """(url, value, time) of each tap in the log."""
+    for ts, q in phone_log(root):
+        try:
+            # A clock that runs ahead must not win over every later tap.
+            yield q["u"][0], q["r"][0], min(float(q["at"][0]), ts)
+        except (ValueError, KeyError):
+            continue
 
 
 def ereader_taps(root: Path, seen: dict):
