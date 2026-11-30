@@ -4,6 +4,7 @@ import time
 from datetime import date, datetime, timedelta
 from functools import partial
 
+import comments
 import rules
 
 PAUSE, RETRY_PAUSE = 5, 30  # seconds. Substack answers 429 to a burst from one address.
@@ -32,8 +33,10 @@ def patch(kdb, sections: rules.Sections) -> None:
     class Paywall(kdb.ArticleFailure):
         pass
 
+    last = {}  # the page that upstream's extract_article fetched, which it does not return
+
     def decode(content):
-        page = upstream_decode(content)
+        page = last["page"] = upstream_decode(content)
         if rules.locked(page):
             raise Paywall("paywall flag")
         return page
@@ -66,6 +69,8 @@ def patch(kdb, sections: rules.Sections) -> None:
                 a = extract(url)
                 why = "" if url in pinned else problem(a, section_of(url))
                 folder = rejected if why else kdb.ARTICLES
+                if not why:
+                    a["comments"] = comments.top(last["page"], url)
             except Paywall as e:
                 why, folder = str(e), rejected
             except kdb.ArticleFailure as e:
@@ -76,7 +81,7 @@ def patch(kdb, sections: rules.Sections) -> None:
                 (folder / name).write_text(json.dumps(a))
             if not why:
                 added += 1
-                kdb.log(f"stored: {a['title']} ({a['domain']})")
+                kdb.log(f"stored: {a['title']} ({a['domain']}), {len(a['comments'])} comments")
             else:
                 failed.append((url, why))
                 spare = rules.take_spare(spares, section_of(url).name)
@@ -110,14 +115,15 @@ if __name__ == "__main__":
         if "blocked" in url or ("busy" in url and not calls.count(url)):
             calls.append(url)
             raise Failure("blocked (HTTP 403)" if "blocked" in url else "blocked (HTTP 429)")
-        kdb.decode_file('"isAccessibleForFree":false' if "locked" in url else "")
+        kdb.decode_file('"isAccessibleForFree":false' if "locked" in url else "page")
         return {"url": url, "title": url, "domain": "x", "published": ago(40 if "old" in url else 1),
                 "saved": datetime.now().astimezone().isoformat(), "html": kdb.trafilatura.extract(url)}
 
     def text(url, include_comments=True, prune_xpath=None):
-        return "w " * (300 if "short" in url else 900) + "comment " * (900 * (include_comments or not prune_xpath))
+        return "w " * (300 if "short" in url else 900) + "reply " * (900 * (include_comments or not prune_xpath))
 
     PAUSE = RETRY_PAUSE = 0
+    comments.top = lambda page, url: [(page, url)]
     calls, sections = [], rules.Sections(love=rules.Section("Love", 90, 400), news=rules.Section("News", 7, 200))
     rows = [("ok", "Data"), ("blocked", "News"), ("locked", "Love"), ("old", "Data"), ("busy", "Data"), ("old-love", "Love"),
             ("short-news", "News"), ("short", "Data"), ("spare-data", "Data"), ("spare-news", "News")]
@@ -133,6 +139,8 @@ if __name__ == "__main__":
         names = lambda d: sorted(p.stem for p in (base / d).iterdir())
         assert names("articles") == ["busy", "ok", "old-love", "short-news", "spare-data", "spare-news"]
         assert names("rejected") == ["locked", "old", "short"]  # not "blocked", which can come back
-        assert "comment" not in "".join(p.read_text() for p in base.glob("*/*.json"))
+        stored = [json.loads(p.read_text()) for p in base.glob("*/*.json")]
+        assert not any("reply" in a["html"] for a in stored)
+        assert all(a.get("comments") == ([["page", a["url"]]] if (base / f"articles/{kdb.slugify(a['url'])}.json").exists() else None) for a in stored)
         old = {"url": "https://x/old-love", "saved": datetime.now().astimezone().isoformat(), "published": ago(40)}
         assert kdb._date_key(old) == ago(0) and kdb._date_key({**old, "url": "https://x/old"}) == ago(40)
