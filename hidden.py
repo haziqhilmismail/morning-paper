@@ -103,7 +103,11 @@ def edition_lines(visits: list[tuple], total: int, page_map: list[list], article
 
 
 def kindle_read(root: Path, articles: dict[str, dict]) -> set[str]:
-    """Titles with NEARLY all lines read, in all editions together."""
+    """Titles with NEARLY all lines read, in all editions together.
+
+    Only editions with a list of links after each article count, which is where the page model can tell two
+    articles apart. Without it they are 3 to 20 pages long and adjacent, and the model can be 1.1% of all pages
+    off (measured, 4.5 of 419), so only a few of them could count. There only a rating or the phone hides one."""
     path = root / "data" / "koreader" / "statistics.sqlite3"
     if not path.exists():
         return set()
@@ -116,7 +120,7 @@ def kindle_read(root: Path, articles: dict[str, dict]) -> set[str]:
         db.close()
     layouts = {}
     for md5, total, *visit in rows:
-        if md5 in maps and total > reading.FRONT_PAGES:
+        if md5 in maps and maps[md5][0][0] and total > reading.FRONT_PAGES:
             layouts.setdefault((md5, total), []).append(tuple(visit))
     seen = {}
     for (md5, total), visits in layouts.items():

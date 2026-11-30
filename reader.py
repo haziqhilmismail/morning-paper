@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 EDITIONS, READ = ROOT / "www" / "editions", ROOT / "www" / "read"
+WEEK = "week.xhtml"  # the list of all articles, after the front page
 # Cloudflare caches .js and .css for hours, so each change to reader/ gets a new ?v= in the page links.
 VERSION = hashlib.sha1(b"".join(f.read_bytes() for f in sorted((ROOT / "reader").iterdir()))).hexdigest()[:8]
 REPO = "https://github.com/haziqhilmismail/morning-paper"
@@ -43,12 +44,12 @@ def footer(edition: str, links: list[tuple[str, str]]) -> str:
             f' · <a href="{REPO}">source code</a></p></footer>')
 
 
-def page_links(name: str, articles: list[str]) -> list[tuple[str, str]]:
+def page_links(name: str, pages: list[str]) -> list[tuple[str, str]]:
     if name == "frontpage.xhtml":
-        return [("../", "All editions"), (articles[0], "First story →")] if articles else [("../", "All editions")]
-    i = articles.index(name)
-    prev = (articles[i - 1], "← Previous") if i else ("frontpage.xhtml", "← Front page")
-    nxt = (articles[i + 1], "Next →") if i + 1 < len(articles) else ("../", "All editions")
+        return [("../", "All editions"), (pages[0], "This week →" if pages[0] == WEEK else "First story →")] if pages else [("../", "All editions")]
+    i = pages.index(name)
+    prev = (pages[i - 1], "← Previous") if i else ("frontpage.xhtml", "← Front page")
+    nxt = (pages[i + 1], "Next →") if i + 1 < len(pages) else ("../", "All editions")
     return [prev, ("frontpage.xhtml", "Front page"), nxt]
 
 
@@ -57,8 +58,9 @@ def unpack(epub: Path, out: Path) -> None:
         files = {i.filename.removeprefix("EPUB/"): i for i in z.infolist()
                  if i.filename.startswith("EPUB/") and not i.is_dir()}
         articles = sorted((n for n in files if re.fullmatch(r"art_\d+\.xhtml", n)), key=lambda n: int(n[4:-6]))
+        pages = [WEEK] * (WEEK in files) + articles
         for name, info in files.items():
-            if not (name in articles or name == "frontpage.xhtml" or name.startswith(("images/", "fonts/", "style/"))):
+            if not (name in pages or name == "frontpage.xhtml" or name.startswith(("images/", "fonts/", "style/"))):
                 continue
             if ".." in Path(name).parts:
                 raise ValueError(f"unsafe path in {epub.name}: {info.filename}")
@@ -72,7 +74,7 @@ def unpack(epub: Path, out: Path) -> None:
                     head = head.replace('content="#161513"', 'content="#ffffff"').replace('content="#fbf8f2"', 'content="#ffffff"')
                 text = data.decode().replace("<head>", head, 1)
                 text = text.replace("<body>", body + top + "<main>", 1)
-                text = text.replace("</body>", "</main>" + footer(out.name, page_links(name, articles)) + "</body>", 1)
+                text = text.replace("</body>", "</main>" + footer(out.name, page_links(name, pages)) + "</body>", 1)
                 data = text.encode()
             (out / name).parent.mkdir(parents=True, exist_ok=True)
             (out / name).write_bytes(data)
@@ -108,4 +110,6 @@ if __name__ == "__main__":
     assert label("morning-paper-2026-11-25-no7") == "Wed 25 Nov 2026 · No. 7"
     assert page_links("art_0.xhtml", ["art_0.xhtml", "art_1.xhtml"])[0] == ("frontpage.xhtml", "← Front page")
     assert page_links("art_1.xhtml", ["art_0.xhtml", "art_1.xhtml"])[2] == ("../", "All editions")
+    assert page_links("frontpage.xhtml", [WEEK, "art_0.xhtml"])[1] == (WEEK, "This week →")
+    assert page_links("art_0.xhtml", [WEEK, "art_0.xhtml"])[0] == (WEEK, "← Previous")
     main()
