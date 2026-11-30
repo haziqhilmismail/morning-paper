@@ -58,7 +58,7 @@ An article you liked, disliked or finished is gone from the next day's paper. Un
 Finishing is harder to detect than a rating, so the rule prefers to miss one:
 
 - On the phone, you reached the Like and Dislike buttons and spent at least half of the normal reading time (200 words a minute). The first minute of each visit doesn't count, because an open page that nobody touches adds up to a minute.
-- On the e-reader, you opened the article at its start (as a front page link does), and at least 80% of its lines were on pages that you kept open for at least half of their normal reading time, in one go. Every edition with the article counts, but reading the same half twice is still half.
+- On the e-reader, you opened the article with a link on the front page, and at least 80% of its lines were on pages that you kept open for at least half of their normal reading time, in one go. Every edition with the article counts, but reading the same half twice is still half.
 
 An article always stays until you rate it if it shares its title with another stored article. The same goes for an article under 2 pages long when only the e-reader saw it. If the statistics, the log or the ratings can't be read, that source hides nothing and the paper still comes out. When nothing at all is left to show, there's no edition that day and `run.sh` stops with an error.
 

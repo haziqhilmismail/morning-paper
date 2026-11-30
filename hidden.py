@@ -31,7 +31,7 @@ def earlier_articles(root: Path) -> list[dict]:
     """The articles of earlier days that an edition had. A title that two articles share is "": the reading
     statistics cannot tell them apart."""
     last = max((p.stat().st_mtime for p in root.glob("www/editions/[!.]*.epub")), default=0)
-    found = []
+    found, broken = [], False
     for path in root.glob("data/articles/*.json"):
         try:
             a = json.loads(path.read_text())
@@ -40,9 +40,10 @@ def earlier_articles(root: Path) -> list[dict]:
                           "need": FAST * 60 * rules.words(a["html"]) / WORDS_PER_MIN,  # seconds
                           "lines": reading.lines_of(a["html"]) + HEADER_LINES})
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            continue
+            print(f"hidden: {path.name} is broken, so only ratings count", file=sys.stderr)  # it can share a title
+            broken = True
     titles = Counter(a["title"] for a in found)
-    return [a | {"title": a["title"] if titles[a["title"]] == 1 else ""}
+    return [a | {"title": a["title"] if titles[a["title"]] == 1 and not broken else ""}
             for a in found if not a["today"] and a["since"] <= last]
 
 
@@ -87,9 +88,10 @@ def edition_lines(visits: list[tuple], total: int, page_map: list[list], article
     """(title, lines that were on screen for long enough) from the visits of one edition in one layout.
 
     A link from the front page lands on the article's first page. The page model can be off by an edge, so the
-    lowest landing inside that range is the first page. Without one, for example after paging on from the
-    article before, nothing counts. The same holds for a visit that is too short for its page."""
-    landings = [p for (p, _, _), (before, _, _) in zip(visits, [(-9, 0, 0), *visits]) if abs(p - before) > 1]
+    lowest landing inside that range is the first page. Without one nothing counts: after a jump from another
+    page, the pages can be the end of the article before. The same holds for a visit that is too short for its page."""
+    landings = [p for (p, _, _), (before, _, _) in zip(visits, [(inf, 0, 0), *visits])
+                if before <= reading.FRONT_PAGES and p > before + 1]
     for title, low, high, per_page in placed(total, page_map, articles):
         first = low if low == reading.FRONT_PAGES + 1 else min((p for p in landings if low <= p <= high), default=None)
         if first is None:
