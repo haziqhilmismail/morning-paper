@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import ratings
+from fetch import NO_COMMENTS
 from footer import footer
 
 HERE = Path(__file__).resolve().parent
@@ -33,7 +34,7 @@ ARTICLES = HERE / "data" / "shared"
 KEEP = 10
 # Runs in the morning-paper image (run.sh builds it), which has trafilatura. Prints the title, then the HTML.
 EXTRACT = """
-import sys, requests, trafilatura
+import json, sys, requests, trafilatura
 from trafilatura.utils import decode_file
 r = requests.get(sys.argv[1], timeout=30, headers={
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
@@ -42,7 +43,7 @@ r.raise_for_status()
 page = decode_file(r.content)
 meta = trafilatura.extract_metadata(page)
 print(" ".join(((meta and meta.title) or sys.argv[1]).split()))
-print(trafilatura.extract(page, output_format="html", include_images=True, include_links=True) or "")
+print(trafilatura.extract(page, output_format="html", include_images=True, include_links=True, **json.loads(sys.argv[2])) or "")
 """
 
 
@@ -74,7 +75,8 @@ def page(url):
 def fetch(url):
     """Save the article text to data/shared/ and return its title. A failed fetch keeps only the link."""
     try:
-        out = subprocess.run(["docker", "run", "--rm", "--memory", "512m", "morning-paper", "python", "-c", EXTRACT, url],
+        out = subprocess.run(["docker", "run", "--rm", "--memory", "512m", "morning-paper", "python", "-c", EXTRACT, url,
+                              json.dumps(NO_COMMENTS)],
                              capture_output=True, text=True, timeout=120, check=True).stdout
     except (OSError, subprocess.SubprocessError) as e:
         print(f"fetch {url} failed: {e}", flush=True)

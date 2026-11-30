@@ -2,10 +2,13 @@
 import json
 import time
 from datetime import date, datetime, timedelta
+from functools import partial
 
 import rules
 
 PAUSE, RETRY_PAUSE = 5, 30  # seconds. Substack answers 429 to a burst from one address.
+# trafilatura.extract includes reader comments by default, and takes the newest ones on malaysiakini.com as article text.
+NO_COMMENTS = {"include_comments": False, "prune_xpath": '//*[starts-with(@class, "latest-comment__")]'}
 
 
 def problem(a: dict, section: rules.Section) -> str:
@@ -21,7 +24,7 @@ def problem(a: dict, section: rules.Section) -> str:
 
 
 def patch(kdb, sections: rules.Sections) -> None:
-    """Replace upstream's fetch loop and age test."""
+    """Replace upstream's fetch loop, text extraction and age test."""
     topics = rules.load_topics(kdb.BASE / "topics.tsv")
     section_of = lambda url: sections.of(rules.topic_of(topics, url))
     upstream_decode, upstream_date = kdb.decode_file, kdb._date_key
@@ -84,6 +87,7 @@ def patch(kdb, sections: rules.Sections) -> None:
                 time.sleep(PAUSE)
         return added, failed
 
+    kdb.trafilatura.extract = partial(kdb.trafilatura.extract, **NO_COMMENTS)
     kdb.decode_file = decode
     kdb.store_new = store
     # The date that upstream's 7-day filter compares. An evergreen article counts from its arrival.
