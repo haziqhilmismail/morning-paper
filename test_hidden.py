@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
@@ -98,7 +99,7 @@ BODY = LINES + hidden.HEADER_LINES
 names = [f"N{n}" for n in range(11)]
 
 
-def kindle(pages, titles=names, stats=True):
+def kindle(pages, titles=names, stats=True, first=()):
     """Titles hidden for {edition: [(page, seconds), ...]}."""
     root = site(titles)
     if not stats:
@@ -107,7 +108,7 @@ def kindle(pages, titles=names, stats=True):
     db.execute("CREATE TABLE book (id, title, md5)")
     db.execute("CREATE TABLE page_stat_data (id_book, page, start_time, duration, total_pages)")
     for i, (md5, rows) in enumerate(pages.items()):
-        (root / f"data/pages/{md5}.json").write_text(json.dumps([[t, 360] for t in names]))
+        (root / f"data/pages/{md5}.json").write_text(json.dumps([*first, *([t, 360] for t in names)]))
         db.execute("INSERT INTO book VALUES (?, 'Morning Paper', ?)", (i, md5))
         db.executemany("INSERT INTO page_stat_data VALUES (?, ?, ?, ?, ?)",
                        [(i, p, NOW.timestamp() - 60 + k, s, PAGES) for k, (p, s) in enumerate(rows)])
@@ -138,6 +139,19 @@ assert read({"a": [(S + 4, 60), (S + 5, 60), (S + 6, 60)]}) == set()  # the link
 assert read({"a": [(S, 50)], "b": [(S, 5), (S + 1, 50)]}) == {5}  # half in each of two editions
 assert read({"a": [(S, 50)], "b": [(S, 50)]}) == set()  # the same half twice
 assert read({"a": [(S, 50), (S + 1, 50), (S + 2, 20)]}, titles=["N5"] + names[1:]) == set()  # two articles with one title
+assert read({"a": [(S, 50), (S + 1, 50), (S + 2, 20)]}, first=[["", 0]]) == set()  # an edition of adjacent articles
+
+# The page map: an old edition has only its articles, a new one starts with the week list.
+for old, week, want in ((True, 0, [["A", 4]]), (False, 2, [["", 8], ["A", 3]]), (False, 0, [["", 0], ["A", 3]]),
+                        (True, 1, [["", 4], ["A", 4]])):  # the last: the heading is in the article's own text
+    root = site([])
+    (root / f"www/editions/morning-paper-{DAY1}-no1.epub").unlink()
+    with zipfile.ZipFile(root / "www/editions/x.epub", "w") as z:
+        z.writestr("EPUB/art_0.xhtml", "<h1>A</h1><p>x</p>" + reading.OLD_LIST * old)
+        if week:
+            z.writestr("EPUB/week.xhtml", '<table class="row">' * week)
+    reading.map_editions(root / "data", root / "www")
+    assert json.loads(next(root.glob("data/pages/*.json")).read_text()) == want
 
 root = site(["Same", "Same"])
 log(root, t="Same", s=500, p=100, b=100)
