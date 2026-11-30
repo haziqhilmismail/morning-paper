@@ -118,11 +118,14 @@ def kindle(pages, titles=names, stats=True):
 
 S = 3 + 12 * 5  # the first page of article 5
 assert reading.lines_of(f"<p>{'wxyz ' * WORDS}</p>") == LINES and len(list(reading.spans(PAGES, [[t, 360] for t in names]))) == 11
-read = lambda pages, **kw: hides(kindle(pages, **kw))[0]
-assert read({"a": [(1, 9), (S, 50), (S + 1, 50), (S + 2, 20)]}) == {5}
-assert read({"a": [(1, 9), (S - 1, 50), (S, 50), (S + 1, 50)]}) == {5}  # the page model is off by a page
+# Each edition was opened on its front page.
+read = lambda pages, **kw: hides(kindle({m: [(1, 9), *v] for m, v in pages.items()}, **kw))[0]
+assert read({"a": [(S, 50), (S + 1, 50), (S + 2, 20)]}) == {5}
+assert read({"a": [(S - 1, 50), (S, 50), (S + 1, 50)]}) == {5}  # the page model is off by a page
 assert read({"a": [(2, 50), (3, 50), (4, 50), (5, 20)]}) == {0}
 assert read({"a": [(1, 50), (2, 50), (3, 20)]}) == set()  # the front page
+assert read({"a": [(S - 12, 50), (S - 11, 50), (S + 12, 9), (S - 1, 50), (S, 50)]}) == {4}  # back to the end of article 4
+assert read({"a": [(9, 5), (S, 50), (S + 1, 50)]}) == set()  # not from the front page
 assert read({"a": [(S - 3, 50), (S - 2, 50), (S - 1, 50), (S, 50)]}) == set()  # on from the article before
 assert read({m: [(p, 8) for p in range(1, PAGES + 1)] for m in "abcdefg"}) == set()  # 7 flip-throughs
 assert read({"a": [(p, 5) for p in range(1, PAGES + 1)]}) == set()  # a flip-through
@@ -136,8 +139,13 @@ assert read({"a": [(S, 50)], "b": [(S, 5), (S + 1, 50)]}) == {5}  # half in each
 assert read({"a": [(S, 50)], "b": [(S, 50)]}) == set()  # the same half twice
 assert read({"a": [(S, 50), (S + 1, 50), (S + 2, 20)]}, titles=["N5"] + names[1:]) == set()  # two articles with one title
 
+root = site(["Same", "Same"])
+log(root, t="Same", s=500, p=100, b=100)
+(root / "data/articles/0.json").write_text("{")
+assert hides(root)[0] == set()
+
 # Anything broken hides nothing for that part, and the other parts still count.
-root = kindle({"a": [(S, 50), (S + 1, 50), (S + 2, 20)]})
+root = kindle({"a": [(1, 9), (S, 50), (S + 1, 50), (S + 2, 20)]})
 rating(root, 1, "like", -50)
 (root / "data/ratings.json").write_text("{")
 assert hides(root)[0] == {1, 5}
