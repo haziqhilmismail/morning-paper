@@ -17,6 +17,7 @@
 	// One request per session: the server logs its address with the time, the device address and the browser.
 	function send(it, page, seconds) {
 		const q = new URLSearchParams({ e: page[1], a: page[2], t: it.title, s: seconds, p: it.progress, d: data.device });
+		if ("body" in it) q.set("b", it.body);
 		navigator.sendBeacon(new URL(`log?${q}`, base));
 	}
 
@@ -104,6 +105,8 @@
 				const now = end > 0 ? Math.min(100, Math.round((scrollY / end) * 100)) : 100;
 				bar.style.transform = `scaleX(${now / 100})`;
 				it.progress = Math.max(it.progress, now);
+				// How far the screen came in the article itself: the list of other articles after it is often longer.
+				if (rate) it.body = Math.max(it.body || 0, Math.min(100, Math.round(((scrollY + innerHeight) / (scrollY + rate.getBoundingClientRect().top)) * 100)));
 				it.pos = end > 0 ? scrollY / end : 0;
 				it.last = Date.now();
 			};
@@ -116,7 +119,8 @@
 			// Count only time when the page is visible and was used in the last minute, so an open tab does not count.
 			let used = Date.now();
 			let session = 0;
-			let sent = -1;
+			let sent = "";
+			const reached = () => `${it.progress} ${it.body}`;
 			for (const e of ["scroll", "pointerdown", "keydown", "touchstart"]) addEventListener(e, () => { used = Date.now(); }, { passive: true });
 			addEventListener("scroll", measure, { passive: true });
 			setInterval(() => {
@@ -129,9 +133,9 @@
 			// Leaving the page or the app ends the session. A new session starts when the page shows again.
 			const end = () => {
 				save();
-				if (session || it.progress !== sent) send(it, page, session);
+				if (session || reached() !== sent) send(it, page, session);
 				session = 0;
-				sent = it.progress;
+				sent = reached();
 			};
 			addEventListener("visibilitychange", () => { if (document.hidden) end(); });
 			addEventListener("pagehide", end);
