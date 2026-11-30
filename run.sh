@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 set -a; . ./.env; set +a
 export TZ="${PAPER_TZ:-UTC}"
+# The day of this run: articles stored on it can be picked again. It stays the same past midnight.
+export PAPER_DAY=$(date +%F)
 : "${PAPER_URL:?set PAPER_URL in .env}"
 exec 9>data/.lock
 flock -n 9 || { echo "already running"; exit 0; }
@@ -28,7 +30,7 @@ py() {
     -v "$PWD/upstream:/app:ro" -v "$PWD/data:/data" -v "$PWD/config.json:/config.json:ro" \
     -v "$PWD/frontpage.py:/frontpage.py:ro" -v "$PWD/rules.py:/rules.py:ro" -v "$PWD/fetch.py:/fetch.py:ro" \
     -v "$PWD/footer.py:/footer.py:ro" -v "$PWD/comments.py:/comments.py:ro" -v "$PWD/sections.txt:/sections.txt:ro" -v "$PWD/www/editions:/editions:ro" \
-    -e KOBO_PAPER_CONFIG=/config.json -e TZ morning-paper python "$@"
+    -e KOBO_PAPER_CONFIG=/config.json -e TZ -e PAPER_DAY morning-paper python "$@"
 }
 
 : > data/spares.txt
