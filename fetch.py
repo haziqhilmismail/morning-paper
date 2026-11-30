@@ -8,7 +8,7 @@ import rules
 
 PAUSE, RETRY_PAUSE = 5, 30  # seconds. Substack answers 429 to a burst from one address.
 # trafilatura.extract includes reader comments by default, and takes the newest ones on malaysiakini.com as article text.
-NO_COMMENTS = {"include_comments": False, "prune_xpath": '//*[starts-with(@class, "latest-comment__")]'}
+NO_COMMENTS = {"include_comments": False, "prune_xpath": '//*[contains(@class, "latest-comment__")]'}
 
 
 def problem(a: dict, section: rules.Section) -> str:
@@ -24,7 +24,7 @@ def problem(a: dict, section: rules.Section) -> str:
 
 
 def patch(kdb, sections: rules.Sections) -> None:
-    """Replace upstream's fetch loop, text extraction and age test."""
+    """Replace upstream's fetch loop and age test."""
     topics = rules.load_topics(kdb.BASE / "topics.tsv")
     section_of = lambda url: sections.of(rules.topic_of(topics, url))
     upstream_decode, upstream_date = kdb.decode_file, kdb._date_key
@@ -115,7 +115,7 @@ if __name__ == "__main__":
                 "saved": datetime.now().astimezone().isoformat(), "html": kdb.trafilatura.extract(url)}
 
     def text(url, include_comments=True, prune_xpath=None):
-        return "w " * (300 if "short" in url else 900) + "comment " * (900 * include_comments)
+        return "w " * (300 if "short" in url else 900) + "comment " * (900 * (include_comments or not prune_xpath))
 
     PAUSE = RETRY_PAUSE = 0
     calls, sections = [], rules.Sections(love=rules.Section("Love", 90, 400), news=rules.Section("News", 7, 200))
