@@ -18,7 +18,8 @@ from collections import Counter
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from picked import key, one_line
+from picked import key
+from rules import one_line
 
 ROOT = Path(__file__).resolve().parent
 DAY = 86400

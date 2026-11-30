@@ -25,6 +25,8 @@ from types import SimpleNamespace
 
 from PIL import Image, ImageOps
 
+import fetch
+import rules
 from footer import footer
 
 MAX_ITEMS = 6  # stories under the lead; the rest stay in the contents
@@ -39,6 +41,7 @@ LEAD_LINE_PX, DEK_LINE_PX, ITEM_LINE_PX = 58, 40, 28
 LEAD_CHARS, DEK_CHARS, ITEM_CHARS = 36, 66, 42  # characters on one line
 LEAD_SCALE, ITEM_SCALE = 0.962, 0.93  # rendered width / photo box width
 FALLBACK_TOPIC = "More reads"
+SECTIONS = Path("/sections.txt")
 EDITIONS = Path("/editions")  # run.sh mounts www/editions here
 EARLIER = "Earlier this week"
 
@@ -97,19 +100,6 @@ def dek(html_text: str, sentences: int, max_chars: int) -> str:
 
 def total_time(minutes: int) -> str:
     return f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
-
-
-def load_topics(path: Path) -> dict[str, tuple[str, int, int]]:
-    """url -> (topic, curation run, rank in that run). A URL picked again keeps its newest line."""
-    topics = {}
-    if path.exists():
-        for line in path.read_text().splitlines():
-            try:
-                url, topic, run, rank = line.split("\t")
-                topics[url] = (" ".join(re.sub(r"[^\w &'/-]", " ", topic).split())[:30], int(run), int(rank))
-            except ValueError:
-                continue
-    return topics
 
 
 def last_published(editions: Path) -> float:
@@ -247,7 +237,7 @@ def render(stories: list[dict], lead: dict, screens: list[list], foot: str, pape
 def text_front_page(kdb, book, articles: list[dict], tagline: str, foot: str):
     """A drop-in for upstream's build_front_page(book, articles): articles[i] is art_i.xhtml."""
     epub = kdb.epub
-    topics = load_topics(kdb.BASE / "topics.tsv")
+    topics = rules.load_topics(kdb.BASE / "topics.tsv")
     stories, running = [], 0
     for i, a in enumerate(articles):
         words = kdb._text_words(a["html"])
@@ -308,6 +298,7 @@ def main() -> int:
     spec = importlib.util.spec_from_file_location("kobo_digest_build", "/app/scripts/kobo-digest-build.py")
     kdb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kdb)
+    fetch.patch(kdb, rules.Sections.load(SECTIONS))
     build_epub, cover = kdb.build_epub, kdb.generate_cover
     image_front_page, write_epub = kdb.build_front_page, kdb.epub.write_epub
 

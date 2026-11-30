@@ -17,16 +17,21 @@ git -C upstream checkout -q eef60f736a827b4a49245299928b862e92552513
 
 docker build -q -t morning-paper . >/dev/null
 
+# Docker would make a missing file as a folder.
+for f in sections.txt essays.txt; do [ -f "$f" ] || cp "$f.example" "$f"; done
+
 # frontpage.py runs the upstream build with a text front page in place of the image one. It compares
 # with the newest edition to know which articles are new. Docker makes a missing bind-mount folder as root.
 mkdir -p www/editions
 py() {
   docker run --rm --memory 1g --user "$(id -u):$(id -g)" \
     -v "$PWD/upstream:/app:ro" -v "$PWD/data:/data" -v "$PWD/config.json:/config.json:ro" \
-    -v "$PWD/frontpage.py:/frontpage.py:ro" -v "$PWD/footer.py:/footer.py:ro" -v "$PWD/www/editions:/editions:ro" \
+    -v "$PWD/frontpage.py:/frontpage.py:ro" -v "$PWD/rules.py:/rules.py:ro" -v "$PWD/fetch.py:/fetch.py:ro" \
+    -v "$PWD/footer.py:/footer.py:ro" -v "$PWD/sections.txt:/sections.txt:ro" -v "$PWD/www/editions:/editions:ro" \
     -e KOBO_PAPER_CONFIG=/config.json -e TZ morning-paper python "$@"
 }
 
+: > data/spares.txt
 python3 feeds.py || echo "some feeds failed"
 ./curate.sh || echo "curation failed or had only repeats; building from the existing queue"
 
@@ -34,14 +39,6 @@ rc=0; py /frontpage.py || rc=$?
 # Upstream clears the queue only when Calibre is on. Every URL is now stored or logged as failed.
 : > data/queue.txt
 [ "$rc" -eq 0 ] || exit "$rc"
-# Paywall previews and stubs extract to a few hundred words. Rebuild without them under the same edition number.
-pruned=$(python3 prune_short.py data/articles)
-if [ -n "$pruned" ]; then
-  echo "$pruned"
-  echo $(( $(cat data/edition.txt) - 1 )) > data/edition.txt
-  py /frontpage.py
-fi
-
 # One file per edition, so News Downloader sees each edition as new.
 day=$(date +%F)
 no=$(cat data/edition.txt)

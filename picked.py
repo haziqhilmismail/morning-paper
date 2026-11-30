@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""The articles stored in the last 14 days, for curate.sh.
+"""The articles that the paper had, and the answer of the curation.
 
-picked.py list: print them, one "title | URL" line each, newest first.
-picked.py drop: copy stdin to stdout without the lines whose URL is stored.
+picked.py list: print the articles of the last 14 days, and evergreen ones of the last 90 days, newest
+first, one "date | title | writer | URL" line each.
+picked.py save: read Claude's answer on stdin. Write data/queue.txt, data/spares.txt and data/topics.tsv,
+without articles that the paper had in the last 90 days.
 
 A pick counts from its fetch, so a pick that could not be fetched can come back.
 """
@@ -12,11 +14,27 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-DATA = Path(__file__).resolve().parent / "data"
-DAYS = 14
+import rules
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / "data"
+TITLE_DAYS, URL_DAYS = 14, 90
+MAX_PICKS, MAX_SPARES = 13, 3
 TRACKING = re.compile(r"utm_|fbclid$|gclid$")
+# Claude can add a list number or Markdown.
+LINE = re.compile(r"""^[\s\d.)*`-]*(SPARE\b[\s\d.):*`-]*)?(https://[^\s<>()"]+)\s*(.*)$""")
+# Web pages can inject text into the answer: no IP addresses, no localhost.
+BAD_HOST = re.compile(r"^https://([^/]*@)?([0-9.]+|\[|localhost\.?)([:/]|$)", re.I)
+
+
+class Stored(NamedTuple):
+    saved: float
+    title: str
+    url: str
+    in_paper: bool
 
 
 def key(url: str) -> str:
@@ -29,43 +47,75 @@ def key(url: str) -> str:
     return f"{u.netloc.lower().removeprefix('www.')}{u.path.rstrip('/')}?{query}"
 
 
-def one_line(title: str) -> str:
-    """Titles are text from the web: one line, no control characters."""
-    return " ".join("".join(c if c.isprintable() else " " for c in title).split())[:150]
-
-
-def stored(since: float) -> list[tuple[float, str, str]]:
-    """(time, title, URL) of each article stored since then, newest first."""
+def stored(since: float) -> list[Stored]:
+    """The articles stored or rejected since then, newest first."""
     found = []
     for path in (*DATA.glob("articles/*.json"), *DATA.glob("rejected/*.json")):
         try:
             a = json.loads(path.read_text())
             saved = datetime.fromisoformat(a["saved"]).timestamp()
             if saved >= since:
-                found.append((saved, one_line(a["title"]), a["url"]))
+                found.append(Stored(saved, rules.one_line(a["title"]), a["url"], path.parent.name == "articles"))
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return sorted(found, reverse=True)
 
 
-def is_repeat(line: str, seen: set[str]) -> bool:
-    m = re.search(r'https://[^\s<>()"]+', line)
-    return bool(m) and key(m[0].rstrip(".,;*")) in seen
+def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
+    """(picks, spares) as (URL, section), and the repeats. A spare replaces each pick that is a repeat."""
+    picks, spares, repeats, used = [], [], [], set()
+    for line in answer.splitlines():
+        m = LINE.match(line)
+        if not m or BAD_HOST.match(m[2]):
+            continue
+        url, topic = re.sub(r"[.,;*`]+$", "", m[2]), rules.clean_topic(m[3])
+        if key(url) in used:
+            continue
+        used.add(key(url))
+        if key(url) in seen:
+            repeats.append((url, topic, bool(m[1])))
+        else:
+            (spares if m[1] else picks).append((url, topic))
+    picks, spares = picks[:MAX_PICKS], spares[:MAX_SPARES]
+    for _, topic, is_spare in repeats:
+        if not is_spare and len(picks) < MAX_PICKS and (spare := rules.take_spare(spares, topic)):
+            picks.append(spare)
+    return picks, spares, [url for url, _, _ in repeats]
+
+
+def save(answer: str) -> bool:
+    picks, spares, repeats = parse(answer, {key(a.url) for a in stored(time.time() - URL_DAYS * 86400)})
+    for url in repeats:
+        print(f"already picked: {rules.one_line(url)}", file=sys.stderr)
+    run = int(time.time())
+    with open(DATA / "topics.tsv", "a") as f:
+        f.writelines(f"{url}\t{topic}\t{run}\t{n}\n" for n, (url, topic) in enumerate(picks + spares, 1))
+    with open(DATA / "queue.txt", "a") as f:
+        f.writelines(f"{url}\n" for url, _ in picks)
+    (DATA / "spares.txt").write_text("".join(f"{url}\n" for url, _ in spares))
+    return bool(picks)
+
+
+def main() -> int:
+    if sys.argv[1] == "save":
+        return 0 if save(sys.stdin.read()) else 1
+    sections, topics = rules.Sections.load(ROOT / "sections.txt"), rules.load_topics(DATA / "topics.tsv")
+    try:
+        writers = json.loads((DATA / "writers.json").read_text())
+    except (OSError, ValueError):
+        writers = {}
+    recent = time.time() - TITLE_DAYS * 86400
+    for a in stored(time.time() - URL_DAYS * 86400):
+        if a.saved >= recent or sections.of(rules.topic_of(topics, a.url)).evergreen:
+            print(f"{datetime.fromtimestamp(a.saved):%F} | {a.title} | {writers.get(key(a.url), '')} | {a.url}")
+    return 0
 
 
 if __name__ == "__main__":
     assert key("https://www.A.com/x/?utm_source=b&id=1#c") == key("https://a.com/x?id=1")
     assert key("https://a.com/x?1") != key("https://a.com/x?2")
-    assert is_repeat("1. https://www.a.com/1/ Ideas", {"a.com/1?"}) and not is_repeat("https://a.com/3 Ideas", {"a.com/1?"})
-    assert one_line("One\nMY PROMPT:\x1b") == "One MY PROMPT:"
-    found = stored(time.time() - DAYS * 86400)
-    if sys.argv[1] == "list":
-        for _, title, url in found:
-            print(f"{title} | {url}")
-    else:
-        seen = {key(url) for _, _, url in found}
-        for line in sys.stdin:
-            if is_repeat(line, seen):
-                print(f"already picked: {line.strip()}", file=sys.stderr)
-            else:
-                print(line, end="")
+    assert parse("x\n1. https://a.com/1 Love\nhttps://10.0.0.1/ Data\n**SPARE:** 2. https://b.com/2. - Your reading\nhttps://a.com/1/ X", set()) == (
+        [("https://a.com/1", "Love")], [("https://b.com/2", "Your reading")], [])
+    assert parse("https://a.com/1 Love\nSPARE https://b.com Data\nSPARE https://c.com Love", {"a.com/1?"}) == (
+        [("https://c.com", "Love")], [("https://b.com", "Data")], ["https://a.com/1"])
+    sys.exit(main())

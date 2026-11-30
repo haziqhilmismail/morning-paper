@@ -24,13 +24,14 @@ flowchart TD
 		curate["curate.sh<br/>Claude CLI with web search"]
 		queue["data/queue.txt<br/>about 10 URLs"]
 		build["frontpage.py: upstream build in Docker<br/>with a text front page"]
-		prune["prune_short.py<br/>drops articles under 400 words"]
+		fetch["fetch.py<br/>checks each article, uses spares"]
 		publish["www/editions/*.epub, www/feeds/paper.xml<br/>reader.py: www/read/"]
-		feedspy --> curate --> queue --> build --> prune --> publish
+		feedspy --> curate --> queue --> fetch --> build --> publish
 	end
 
-	prompt["my-prompt.txt<br/>your topics: 60%"] --> curate
-	stats["data/koreader/statistics.sqlite3<br/>posts and books you read: 40%"] --> curate
+	prompt["my-prompt.txt<br/>your topics"] --> curate
+	stats["data/koreader/statistics.sqlite3<br/>what you read in KOReader"] --> curate
+	writers["essays.txt<br/>essay writers"] --> curate
 	shared --> web
 
 	publish --> web["paper-web (Caddy)<br/>password"]
@@ -42,19 +43,18 @@ flowchart TD
 
 Each run does these steps:
 
-1. `feeds.py` downloads the feeds in `feeds.txt` to `www/feeds/1.xml` to `www/feeds/6.xml`. It removes Substack posts that are only previews for paid subscribers.
-2. `curate.sh` sends two inputs to the Claude CLI: your topics in `my-prompt.txt` (60%), and the posts and books that you read in KOReader in the last 30 days (40%). Feed posts that you do not read have no effect. Claude uses web search and returns about 10 article URLs from the last 7 days. It also gets the titles and URLs of the articles fetched in the last 14 days (`picked.py`), and it's told not to give the same article, story or argument again unless something major has changed. If an old URL comes back anyway, `picked.py` drops it.
-3. Claude returns each URL with a section name, for example `Malaysia`, most important first. The URLs go to `data/queue.txt`. The sections and the order go to `data/topics.tsv`.
-4. The upstream build fetches each URL, extracts the text, and makes an EPUB. Articles that are older than 7 days are not included. `frontpage.py` runs this build and gives it a text front page in black, in place of the upstream front page of images with gray text. The lead story is the one that Claude put first in the newest curation. The other stories are in sections, and a story without a section goes into **More reads**. Only new articles get a place there, and a new article is one fetched after the newest edition in `www/editions/` came out. They come first in the contents and in the reading order. The articles you already got this week stay in the paper under **Earlier this week**, at the end of the contents. If nothing is new, the front page says so and shows the earlier stories. The photos are grayscale and show the full image, with no crop. If the text front page fails, the EPUB gets the upstream front page.
-5. `prune_short.py` removes articles with fewer than 400 words, because those are usually paywall previews. If it removes one, the build runs again.
-6. `run.sh` copies the EPUB to `www/editions/` and writes `www/feeds/paper.xml`, a feed of the 7 newest editions.
-7. `reader.py` turns each edition into web pages in `www/read/`, for a phone browser.
+1. `feeds.py` downloads the feeds in `feeds.txt` to `www/feeds/1.xml` to `www/feeds/6.xml`. It removes paid posts: Substack previews, and posts where the publisher put its own paywall in the text.
+2. `curate.sh` sends your topics, a list of new essays (`essays.py`) and what you read in the last 30 days (`reading.py`) to the Claude CLI. Your topics set how many articles you get, and Claude adds 2 that are like your reading. It picks essays from the list first and searches the web for the rest. It also gets the titles and URLs of earlier picks (14 days, or 90 for essays), and it's told not to give the same article, story or argument again unless something major has changed. If an old URL comes back anyway, `picked.py` drops it.
+3. Claude returns each URL with a section name, for example `Malaysia`, most important first, plus 3 spares. `picked.py` writes the URLs to `data/queue.txt`, the spares to `data/spares.txt`, and the sections and the order to `data/topics.tsv`.
+4. The upstream build fetches each URL, extracts the text, and makes an EPUB. `fetch.py` checks each article as it arrives. If one can't be fetched, or is too short, too old or behind a paywall, a spare takes its place. The limits come from `sections.txt`. A page counts as paid when it says so (`isAccessibleForFree`), or when its text asks you to join or log in to keep reading. Articles leave the paper 7 days after publication, and essays 7 days after they arrive. `frontpage.py` runs this build and gives it a text front page in black, in place of the upstream front page of images with gray text. The lead story is the one that Claude put first in the newest curation. The other stories are in sections, and a story without a section goes into **More reads**. Only new articles get a place there, and a new article is one fetched after the newest edition in `www/editions/` came out. They come first in the contents and in the reading order. The articles you already got this week stay in the paper under **Earlier this week**, at the end of the contents. If nothing is new, the front page says so and shows the earlier stories. The photos are grayscale and show the full image, with no crop. If the text front page fails, the EPUB gets the upstream front page.
+5. `run.sh` copies the EPUB to `www/editions/` and writes `www/feeds/paper.xml`, a feed of the 7 newest editions.
+6. `reader.py` turns each edition into web pages in `www/read/`, for a phone browser.
 
 ### How ratings change the picks
 
 `ratings.py` merges the taps from the phone and the e-reader, and the newest tap on an article wins. `curate.sh` gives Claude the result as MY RATINGS, with up to 30 likes and 30 dislikes and at most 5 from one writer or site. A rating stops counting after 90 days.
 
-With fewer than 5 ratings, they only break ties. From 5 on, a writer or site with 2 more dislikes than likes gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 more dislikes than likes, it gets none, whatever the total. Your topics and their shares in `my-prompt.txt` always come first. If you never rate anything, the prompt doesn't change.
+With fewer than 5 ratings, they only break ties. From 5 on, a writer or site with 2 more dislikes than likes gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 more dislikes than likes, it gets none, whatever the total. Your topics and their numbers in `my-prompt.txt` always come first. If you never rate anything, the prompt doesn't change.
 
 The `paper-web` container serves `www/` behind a password. One News Downloader sync in KOReader gets the new edition, your feeds and the links that you shared.
 
@@ -65,7 +65,7 @@ The `paper-web` container serves `www/` behind a password. One News Downloader s
 ```mermaid
 flowchart LR
 	subgraph here["This repository"]
-		scripts["run.sh, curate.sh, picked.py, ratings.py, footer.py, feeds.py<br/>prune_short.py, frontpage.py, reader.py, bot.py"]
+		scripts["run.sh, curate.sh, essays.py, reading.py, picked.py, ratings.py, footer.py<br/>feeds.py, rules.py, fetch.py, frontpage.py, reader.py, bot.py"]
 		docker["Dockerfile: the Python image<br/>compose.yml: paper-web, paper-dav"]
 	end
 	subgraph up["upstream/ (MIT)"]
@@ -95,12 +95,12 @@ flowchart LR
 2. Make your own copies of the settings files.
 
 	```sh
-	for f in .env feeds.txt my-prompt.txt config.json Caddyfile; do cp "$f.example" "$f"; done
+	for f in .env feeds.txt essays.txt sections.txt my-prompt.txt config.json Caddyfile; do cp "$f.example" "$f"; done
 	chmod 600 .env
 	```
 
 3. Edit `.env`. Set `PAPER_URL` to the address where your reader reaches `paper-web`. Set `PAPER_TZ` to your time zone. Set `CLAUDE_CODE_OAUTH_TOKEN` to a token from `claude setup-token`.
-4. Write your topics in `my-prompt.txt`. Put up to 6 feeds in `feeds.txt`.
+4. Write your topics in `my-prompt.txt`. Put up to 6 feeds in `feeds.txt`, and the writers you like in `essays.txt`. `sections.txt` holds the age and length limits for each section.
 5. Make a password hash for the web server, and paste it into `Caddyfile` in place of `<paste-the-hash-here>`.
 
 	```sh
@@ -156,7 +156,9 @@ One sync gets the new edition, the 6 feed slots and the Shared feed. Each feed g
 
 ### Optional: send your reading statistics
 
-The curation uses the posts and books that you read as 40% of the picks. Without these statistics, it uses only `my-prompt.txt`.
+The curation uses what you read to pick 2 articles. It counts feed posts and paper articles, and it ignores books, so a novel (or somebody else's) doesn't change your paper.
+
+KOReader's statistics don't say where a file came from. A title counts as a feed post only if one of your feeds or Telegram links had it. For the paper, `reading.py` recognizes the edition by its file hash and works out the article from the page number. That part is an estimate. In a test against KOReader's own layout of 3 editions, up to 2% of the pages it counted went to the wrong article at font sizes 20 to 32. At size 16 it was up to 12%. Pages near the edge between two articles count for nothing, so the minutes come out low.
 
 1. Open ☰, then **Cloud storage**, then **Add new cloud storage**, then **WebDAV**. Enter `https://paper.example.com/dav` with your user name and password.
 2. Open **Tools**, then **Reading statistics**, then **Settings**, then **Cloud sync**. Select the WebDAV storage and its top folder.
@@ -218,8 +220,8 @@ The bot shows a menu with 3 buttons: **📋 Feed**, **🗄 Archive** and **🗞 
 | Variable | Used by | Meaning |
 |---|---|---|
 | `PAPER_URL` | `run.sh` | The address where the e-reader reaches `paper-web`, for example `https://paper.example.com`. The Morning Paper feed needs full URLs. |
-| `PAPER_TZ` | `run.sh`, `curate.sh` | IANA time zone for the masthead date, the 7-day window and the curation cutoff. The default is `UTC`. |
-| `READING_SINCE` | `curate.sh` | Optional. The curation counts KOReader reading only from this date (`YYYY-MM-DD`). Use it when the reader had an earlier owner. |
+| `PAPER_TZ` | `run.sh`, `curate.sh` | IANA time zone for the masthead date and the 7-day window. The default is `UTC`. |
+| `READING_SINCE` | `curate.sh` | Optional. The curation counts reading only from this date (`YYYY-MM-DD`). Use it when the reader had an earlier owner. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `curate.sh` | The token for the Claude CLI. |
 | `CLAUDE_CONTAINER` | `curate.sh` | The name of a running container that has the Claude CLI. If it is empty, `curate.sh` runs `claude` on the host. |
 | `PAPER_BOT_TOKEN` | `bot.py` | The Telegram bot token. |
@@ -231,6 +233,8 @@ The bot shows a menu with 3 buttons: **📋 Feed**, **🗄 Archive** and **🗞 
 |---|---|---|
 | `my-prompt.txt` | No, copy the `.example` | Your topics in your own words. Lines that start with `#` are ignored. Write a number of articles after a topic to set its share. |
 | `feeds.txt` | No, copy the `.example` | Up to 6 feeds, one `name url` line each. Line N goes to `www/feeds/N.xml`. |
+| `essays.txt` | No, copy the `.example` | RSS feeds of essay writers, one `name url` line each. Claude picks from their new posts. `run.sh` copies the example when the file is missing. |
+| `sections.txt` | No, copy the `.example` | The maximum age and the minimum length of an article for each section. `run.sh` copies the example when the file is missing. |
 | `config.json` | No, copy the `.example` | Settings for the upstream build. See the [upstream README](https://github.com/jstriblet/kobo-morning-paper#readme). |
 | `Caddyfile` | No, copy the `.example` | The web server: the password hash, the WebDAV route and the static files. |
 | `koreader/feed_config.lua` | No, copy the `.example` | The News Downloader feed list for the reader. |
