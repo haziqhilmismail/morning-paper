@@ -10,7 +10,7 @@ Based on [jstriblet/kobo-morning-paper](https://github.com/jstriblet/kobo-mornin
 
 ## Architecture
 
-The orange arrows are the feedback: what you read and rated, and what the paper already had, go into the next run. They change the picks, and articles you rated or finished leave the paper the next day.
+The orange arrows are the feedback: what you read and rated, and what the paper already had, go into the next run. They change the picks, and an article you rated, or read to the end on the phone, leaves the paper the next day.
 
 ```mermaid
 flowchart TD
@@ -93,7 +93,7 @@ flowchart TD
 	fresh -- "no" --> hide{"Earlier day, and<br/>rated or read?"}
 	hide -- "no" --> earlier["Earlier<br/>this week"]
 	hide -- "yes" --> gone["hidden.py<br/>leaves it out"]
-	front --> epub["EPUB and<br/>paper feed"]
+	front --> epub["This week list,<br/>EPUB, paper feed"]
 	earlier --> epub
 	epub --> pages["reader.py<br/>phone pages"]
 	pages --> devices["E-reader<br/>and phone"]
@@ -103,7 +103,7 @@ flowchart TD
 	linkStyle 22,23 stroke:#e07b00,stroke-width:3px
 ```
 
-If Claude fails or gives only repeats, the run goes on with what's in the queue, which is usually nothing. The paper then has the stored articles of the last 7 days that you haven't rated or finished, under a line that says nothing is new. When the spares run out, a pick that failed leaves a gap. An article rejected as short, old or paid counts as picked before, but one that couldn't be fetched can come back. If nothing at all is left to show, or the build fails, `run.sh` stops and publishes nothing.
+If Claude fails or gives only repeats, the run goes on with what's in the queue, which is usually nothing. The paper then has the stored articles of the last 7 days that `hidden.py` left in, under a line that says nothing is new. When the spares run out, a pick that failed leaves a gap. An article rejected as short, old or paid counts as picked before, but one that couldn't be fetched can come back. If nothing at all is left to show, or the build fails, `run.sh` stops and publishes nothing.
 
 Each run does these steps:
 
