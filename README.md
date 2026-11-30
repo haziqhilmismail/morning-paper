@@ -18,29 +18,26 @@ flowchart TD
 	tg["Telegram"]
 	settings[/"Your settings<br/>and feeds"/]
 
-	subgraph jobs["Server: systemd"]
+	subgraph jobs["Your server: jobs"]
 		deploy["deploy.sh<br/>every 5 min"]
 		bot["bot.py"]
 		timer["Daily timer"]
 		run["run.sh"]
-	end
-
-	subgraph work["Server: one run"]
 		claude["Claude CLI<br/>web search"]
 		build["Build container<br/>fetch, EPUB"]
 	end
 
-	subgraph serve["Server: files and Caddy"]
+	subgraph serve["Serve"]
 		www["www/<br/>editions, feeds"]
 		caddy["paper-web<br/>Caddy"]
 	end
 
-	subgraph devices["Where you read"]
+	subgraph devices["Read"]
 		kindle["E-reader<br/>KOReader"]
 		phone["Phone<br/>web app"]
 	end
 
-	subgraph back["Server: what comes back"]
+	subgraph back["Return"]
 		dav["paper-dav<br/>WebDAV"]
 		log["Caddy's<br/>reading log"]
 		data["data/"]
@@ -70,7 +67,7 @@ flowchart TD
 	linkStyle 14,15,16,17,18,19 stroke:#e07b00,stroke-width:3px
 ```
 
-Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. The build container has `fetch.py`, `frontpage.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
+Everything except the two devices, Telegram and GitHub runs on your server. `paper-web`, `paper-dav` and the build run in Docker, and systemd starts the rest. Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. The build container has `fetch.py`, `frontpage.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
 
 The bot and the automatic update are optional. The bot starts a run when you send `/now`, and puts the links you send straight in the Shared feed, without Claude. `deploy.sh` waits while a paper is being made, and restarts the bot or the containers only when their files changed.
 
