@@ -1,0 +1,7 @@
+[Unit]
+Description=Update the morning paper from origin/main
+
+[Service]
+Type=oneshot
+TimeoutStartSec=10min
+ExecStart=%h/morning-paper/deploy.sh
