@@ -45,6 +45,8 @@ tap(B, "like", NOW - 50, method="GET")
 tap(B, "like", NOW - 50, sec="cross-site")
 tap("https://evil.example/x", "like", NOW - 50)
 tap(B, "banana", NOW - 50)
+with open(ROOT / "data/logs/reading.log", "a") as f:
+    f.write('{"ts": 1%s, "request": {"method": "POST", "uri": "/", "headers": {"Sec-Fetch-Site": ["same-origin"]}}}\n' % ("0" * 400))
 assert show() == []
 
 tap(A, "like", NOW - 100)

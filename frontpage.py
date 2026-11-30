@@ -15,6 +15,7 @@ where upstream is at /app.
 import html
 import importlib.util
 import io
+import json
 import re
 import sys
 import textwrap
@@ -116,6 +117,19 @@ def split(articles: list[dict], last: float, again: set[str]) -> tuple[list[dict
         saved = datetime.fromisoformat(a["saved"]).timestamp()
         (new if saved > last or (a["url"] in again and rules.is_today(a)) else earlier).append(a)
     return new, earlier
+
+
+def hidden(path: Path) -> set[str]:
+    """The earlier articles that I rated or finished (hidden.py)."""
+    try:
+        found = json.loads(path.read_text())
+        return set(found["urls"]) if found["day"] == rules.today() else set()
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return set()
+
+
+def keep(earlier: list[dict], hide: set[str]) -> list[dict]:
+    return [a for a in earlier if rules.is_today(a) or a["url"] not in hide]
 
 
 def mark_earlier(epub, book, n_new: int) -> None:
@@ -315,7 +329,12 @@ def main() -> int:
 
     def build(articles):
         new, earlier = split(articles, last_published(EDITIONS), again)
+        shown = keep(earlier, hidden(kdb.BASE / "hidden.json"))
+        kdb.log(f"{len(earlier) - len(shown)} rated or read article(s) left out")
+        earlier = shown
         front = new or earlier
+        if not front:
+            raise SystemExit("no new article, and all earlier ones are rated or read: no edition")
         tagline = kdb.PAPER_TAGLINE if new else "No new articles. These are from earlier this week."
         foot = f' · <a href="art_{len(new)}.xhtml">{len(earlier)} from earlier this week</a>' if new and earlier else ""
 
@@ -367,5 +386,6 @@ if __name__ == "__main__":
     now, old = datetime.now().astimezone(), "2020-01-01"
     a, b, c, d = ({"url": u, "saved": now.isoformat(), "day": day} for u, day in zip("abcd", (rules.today(), rules.today(), old, old)))
     assert split([a, b, c], now.timestamp(), {"a", "c"}) == ([a], [b, c])
+    assert keep([a, c, d], {"a", "c"}) == [a, d]
     assert split([c, d], now.timestamp() - 1, set()) == ([c, d], [])
     sys.exit(main())
