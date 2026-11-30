@@ -90,7 +90,7 @@ flowchart TD
 	ok -- "yes" --> store["Stored with<br/>top comments"]
 	store --> fresh{"New, or picked<br/>again today?"}
 	fresh -- "yes" --> front["Front page<br/>and first"]
-	fresh -- "no" --> hide{"Rated or read<br/>by yesterday?"}
+	fresh -- "no" --> hide{"Earlier day, and<br/>rated or read?"}
 	hide -- "no" --> earlier["Earlier<br/>this week"]
 	hide -- "yes" --> gone["hidden.py<br/>leaves it out"]
 	front --> epub["EPUB and<br/>paper feed"]
