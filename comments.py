@@ -22,14 +22,18 @@ def plain(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " …"
 
 
-def fetch_json(url: str):
+def fetch(url: str, max_bytes: int = MAX_BYTES, user_agent: str = "morning-paper") -> bytes:
     body, end = b"", time.monotonic() + TIMEOUT  # urlopen's timeout is for each read: a slow server could take hours
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "morning-paper"}), timeout=TIMEOUT) as r:
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": user_agent}), timeout=TIMEOUT) as r:
         while chunk := r.read1(65536):
             body += chunk
-            if len(body) > MAX_BYTES or time.monotonic() > end:
+            if len(body) > max_bytes or time.monotonic() > end:
                 raise TimeoutError("the answer is too long or too slow")
-    return json.loads(body)
+    return body
+
+
+def fetch_json(url: str):
+    return json.loads(fetch(url))
 
 
 def substack(doc, url: str) -> list[tuple[str, str]]:
