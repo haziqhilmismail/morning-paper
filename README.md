@@ -10,7 +10,7 @@ Based on [jstriblet/kobo-morning-paper](https://github.com/jstriblet/kobo-mornin
 
 ## Architecture
 
-Orange arrows show what comes back from your reading and changes the next paper.
+Orange arrows show what one day's paper passes on to the next.
 
 ```mermaid
 flowchart TD
@@ -56,7 +56,7 @@ flowchart TD
 	linkStyle 15,16,17,18,19,20 stroke:#e07b00,stroke-width:3px
 ```
 
-Every morning Claude gets your topics and a list of new essays, then searches the web for the rest. It also gets what you read and how you rated it, so what you finish today can change tomorrow's picks. Articles the paper already had are on the list too, as ones to avoid. `fetch.py` adds to that list, including the articles it rejected for being short, old or paid.
+Every morning Claude gets your topics and a list of new essays, then searches the web for the rest. It also gets what you read and how you rated it, so what you read today can change tomorrow's picks. Articles the paper already had are on the list too, as ones to avoid. `fetch.py` adds to that list, including the articles it rejected for being short, old or paid.
 
 `run.sh` starts everything in the chart down to `reader.py`. `fetch.py` and `frontpage.py` run in the `morning-paper` container, with the upstream build. Claude can run in a container of its own (`CLAUDE_CONTAINER`). All traffic from the e-reader and the phone goes through Caddy, including the WebDAV uploads.
 
