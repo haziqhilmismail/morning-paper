@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The posts that I liked or saved, from Instagram's "Download your information" export (HTML).
+"""The posts that I liked or saved, from Instagram's "Download your information" export (HTML or JSON).
 
 The exports stay in ~/paper-instagram, zipped or not: run.sh mounts data/ into the container that fetches web pages.
 Strangers wrote the captions, so they go only to a Claude call that has no tools (interests.py).
 """
+import json
 import os
 import re
 import subprocess
@@ -19,16 +20,16 @@ EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
 KEEP_DAYS = 40  # of a copy from Drive: longer than DAYS, for an export that came late
 # An export on Drive holds all that I asked Meta for, also messages and logins. Only these pages leave it.
-ON_DRIVE = "/meta-*/instagram-*/your_instagram_activity/{likes/liked,saved/saved}_posts*.html"
+ON_DRIVE = "/meta-*/instagram-*/your_instagram_activity/{likes/liked,saved/saved}_posts*.{html,json}"
 WEIGHT = {"liked": 1, "saved": 3}
 MAX_BYTES = 50_000_000  # of one page
-PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.html$")
+PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.(html|json)$")
 
 
 class Post(NamedTuple):
     url: str
     kind: str
-    date: datetime  # no time zone: the export does not name one
+    date: datetime  # no time zone: an HTML export does not name one
     caption: str
     hashtags: tuple[str, ...]
     owner: str
@@ -94,15 +95,42 @@ class Page(HTMLParser):
         self.fields = {}
 
 
-def read_page(kind: str, f: IO[bytes]) -> list[Post]:
+def repair(text: str) -> str:
+    """Meta writes each UTF-8 byte of a JSON string as a character of its own."""
+    try:
+        return text.encode("latin-1").decode()
+    except UnicodeError:
+        return text
+
+
+def from_json(kind: str, data: bytes) -> list[Post]:
+    posts = []
+    for row in json.loads(data):
+        fields, groups = {}, {}
+        for x in row["label_values"]:
+            if "label" in x:
+                fields.setdefault(x["label"], x.get("href") or x["value"])
+            else:
+                groups[x["title"]] = [(y["label"], repair(y["value"])) for part in x["dict"] for y in part["dict"]]
+        hashtags = tuple(v for k, v in groups.get("Hashtags", ()) if k == "Name")
+        posts.append(Post(fields["URL"], kind, datetime.fromtimestamp(row["timestamp"]), " ".join(repair(fields.get("Caption", "")).split()),
+                          hashtags, dict(groups.get("Owner", ())).get("Username", "")))
+    return posts
+
+
+def read_page(kind: str, form: str, f: IO[bytes]) -> list[Post]:
     data = f.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError("a page is too large")
-    page = Page(kind)
-    page.feed(data.decode())
-    if not page.posts:
+    if form == "json":
+        posts = from_json(kind, data)
+    else:
+        page = Page(kind)
+        page.feed(data.decode())
+        posts = page.posts
+    if not posts:
         print("instagram: a page has no readable posts", file=sys.stderr)
-    return page.posts
+    return posts
 
 
 def read(path: Path) -> list[Post]:
@@ -110,15 +138,15 @@ def read(path: Path) -> list[Post]:
     posts = []
     if m := PAGE.search(str(path)):
         with path.open("rb") as f:
-            posts = read_page(m[1], f)
+            posts = read_page(m[1], m[2], f)
     else:
         with zipfile.ZipFile(path) as z:
             for info in z.infolist():
                 if m := PAGE.search(info.filename):
                     with z.open(info) as f:
-                        posts += read_page(m[1], f)
+                        posts += read_page(m[1], m[2], f)
     if not posts:
-        raise ValueError("no likes or saves in HTML")
+        raise ValueError("no likes or saves")
     return posts
 
 
@@ -145,8 +173,8 @@ def fetch():
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         print(f"instagram: no copy from Drive, {type(e).__name__}", file=sys.stderr)
-    for path in EXPORTS.glob("meta-*/**/*.html"):
-        if time.time() - path.stat().st_mtime > KEEP_DAYS * 86400:
+    for path in EXPORTS.glob("meta-*/**/*.*"):
+        if PAGE.search(str(path)) and time.time() - path.stat().st_mtime > KEEP_DAYS * 86400:
             path.unlink()
 
 

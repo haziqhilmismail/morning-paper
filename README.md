@@ -181,7 +181,7 @@ T3 Code can change its database at any time. If it does, or if Claude fails, `in
 
 #### From Instagram
 
-`instagram.py` reads Meta's "Download your information" export. Ask for your likes and saved posts in HTML. JSON doesn't work. Then put the zips (or the unpacked folders) on the server, in a folder outside the clone, and rename each one only when the copy is complete, because an unfinished zip is skipped:
+`instagram.py` reads Meta's "Download your information" export. Ask for only your likes and saved posts, in JSON or HTML. Then put the zips (or the unpacked folders) on the server, in a folder outside the clone, and rename each one only when the copy is complete, because an unfinished zip is skipped:
 
 ```sh
 ssh tower 'mkdir -pm 700 paper-instagram'

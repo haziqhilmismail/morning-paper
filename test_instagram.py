@@ -1,5 +1,6 @@
 """python3 test_instagram.py: the export becomes labels, and no caption, name or private label gets out. All items are made up."""
 import io
+import json
 import os
 import subprocess
 import sys
@@ -79,7 +80,7 @@ assert [p for p in recent()[0] if p.url[-2] == "1"] == [by["1"]._replace(kind="s
 # Bad exports are skipped, and they do not count as "no posts" when none is readable.
 (instagram.EXPORTS / "d.zip").write_text("not a zip, secretword")
 export("e.zip", liked_posts=["<p>another layout, secretword</p>"])
-export("f.zip", other=["JSON or another export"])
+export("f.zip", other=["another export"])
 assert len(recent()[0]) == 4 and recent()[1].count("skipped") == 3
 instagram.MAX_BYTES, most = 100, instagram.MAX_BYTES
 try:
@@ -106,6 +107,34 @@ for p in list(instagram.exports()):
     p.unlink()
 for p, data in packed.items():
     p.write_bytes(data)
+
+# JSON: the same post as in HTML counts once, and Meta's broken UTF-8 is repaired.
+def broken(text):
+    return text.encode().decode("latin-1")
+
+
+def group(title, *values):
+    return {"title": title, "dict": [{"title": "", "dict": [{"label": k, "value": v} for k, v in part]} for part in values]}
+
+
+at = NOW - timedelta(days=1)
+rows = [{"timestamp": int(at.timestamp()), "media": [], "label_values": [
+            {"label": "URL", "value": "x", "href": "https://i.example/20/"}, {"label": "Caption", "value": broken("Pasar \u2019malam\u2019\nin J\u014dhor")},
+            {"label": "Title", "value": "t"}, group("Hashtags", [("Name", broken("caf\u00e9"))], [("Name", "tea")]),
+            group("Owner", [("URL", "http://bio.example"), ("Name", "Some Owner"), ("Username", "some.owner")]), group("Brand partner")]},
+        {"timestamp": int(at.timestamp()), "label_values": [{"label": "URL", "value": "https://i.example/1/"}, group("Owner")]}]
+folder = instagram.EXPORTS / "meta-json/likes"
+folder.mkdir(parents=True)
+(folder / "liked_posts.json").write_text(json.dumps(rows))
+posts, err = recent()
+assert err == "" and [p for p in posts if "/20/" in p.url] == [
+    instagram.Post("https://i.example/20/", "liked", at, "Pasar \u2019malam\u2019 in J\u014dhor", ("caf\u00e9", "tea"), "some.owner")]
+assert [p.caption for p in posts if p.url.endswith("e/1/")] == ["Tea & tides next line"]
+assert instagram.repair("plain caf\u00e9") == "plain caf\u00e9" and instagram.repair("\u2019") == "\u2019"
+for bad in ("{secretword", '{"other": []}', "[]", '[{"secretword": 1}]'):
+    (folder / "liked_posts.json").write_text(bad)
+    assert len(recent()[0]) == 4 and "skipped" in recent()[1], bad
+(folder / "liked_posts.json").unlink()
 
 # What a caption sends to the label call.
 post = instagram.Post("https://i.example/1/", "liked", NOW, "", (), "some.owner")
