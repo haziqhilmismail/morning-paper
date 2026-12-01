@@ -31,10 +31,17 @@ assert shares.canonical("https://vt.tiktok.com/ZSab1?x=1") == "https://vt.tiktok
 assert shares.canonical("https://www.tiktok.com/t/ZTab1/") == "https://www.tiktok.com/t/ZTab1/"
 for url in ("https://instagram.com.evil.example/reel/Ab/", "https://evilinstagram.com/reel/Ab/", "https://www.instagram.com@evil.example/reel/Ab/",
             "https://www.instagram.com:8080/reel/Ab/", "https://u@www.instagram.com/reel/Ab/", "https://xvm.tiktok.com/ZSab1", "ftp://www.instagram.com/reel/Ab/",
-            "https://www.instagram.com/some.owner/", "https://www.instagram.com/share/reel/Ab/", "https://www.instagram.com/stories/a/1/", "https://www.instagram.com/reel/Ab/../x",
+            "https://www.instagram.com/some.owner/", "https://www.instagram.com/share/reel/Ab/", "https://www.instagram.com/stories/a/1/", "https://www.instagram.com/stories/p/1/", "https://www.instagram.com/reels/audio/", "https://www.instagram.com/reels/audio/1/", "https://www.tiktok.com/@a/video/1a",
             "https://www.tiktok.com/@some.owner", "https://www.tiktok.com/@some.owner/video/abc", "https://vm.tiktok.com/", "https://www.instagram.com/reel/é/",
             "https://[x/reel/Ab/", "https://example.com/?u=https://www.instagram.com/reel/Ab/"):
     assert shares.canonical(url) == "", url
+
+# Text that touches a link does not send a post to the feed.
+for link, post in [("https://instagram.com/reel/Ab", "https://www.instagram.com/p/Ab/"), ("https://www.tiktok.com/@a.b/video/12", "https://www.tiktok.com/@_/video/12"),
+                   ("https://vm.tiktok.com/Zab", "https://vm.tiktok.com/Zab/"), ("https://www.tiktok.com/t/Zab", "https://www.tiktok.com/t/Zab/")]:
+    for tail in ("/:", "/]", ":", "]", "`", "/_", "/-", "/'s", "'s", "/🔥wow", "🔥", "/\u200b", "。", "|", "/&"):
+        for text in (link + tail, f"({link}{tail})", f"({link}{tail}.)"):
+            assert [shares.canonical(u) for u in bot.links({"text": text})] == [post], text
 
 # Stubs for shares.get.
 pages, asked = {}, []
@@ -115,13 +122,18 @@ assert bot.handle({"text": "look https://www.instagram.com/reel/Ab/?igsh=secretw
 assert bot.handle({"text": f"{SHORT} https://x.example/a"})["text"] == "Added: Title\nAdded 1 post to your interests.\n\nFEED"
 assert bot.handle({"text": "https://y.example/a"})["text"] == "Added: Title\n\nFEED"
 assert [r[1] for r in fed] == ["https://x.example/a", "https://y.example/a"] and asked == [] and bot.handle({"text": "hi"})["text"] == bot.HELP
+shares.FOLDER.chmod(0o755)
+shares.add(REEL)
 assert stat.S_IMODE(shares.FOLDER.stat().st_mode) == 0o700 and len(list(shares.FOLDER.iterdir())) == 2
 assert "secretword" not in "".join(p.read_text() for p in shares.FOLDER.iterdir())
 
 
 # The build: what fails waits for the next build, up to the limit.
-def read():
+def read(new_day=True):
     asked[:] = []
+    for path in shares.FOLDER.glob("*.json") if new_day else []:
+        if share := shares.load(path):
+            path.write_text(json.dumps(share | {"tried": ""}))
     err, out = io.StringIO(), io.StringIO()
     with redirect_stderr(err), redirect_stdout(out):
         found = shares.read()
@@ -131,6 +143,7 @@ def read():
 
 pages.clear()
 assert read() == ([], "shares: 2 without a description, tried 10 times at most\n") and set(asked) == {REEL, SHORT}
+assert read(new_day=False) == ([], "") and asked == []
 pages[REEL] = instagram_page('A on Instagram: "Tides by SOME.owner with @a.friend #tea"')
 found, err = read()
 assert [(s["url"], s["owner"]) for s in found] == [(REEL, "some.owner")] and "1 without" in err
@@ -144,10 +157,29 @@ assert {s["url"] for s in read()[0]} == {REEL, CLIP} and asked == [SHORT, CLIP]
 # A second share keeps the description, also one that comes while the build reads the page.
 shares.add(SHORT)
 assert {s["url"] for s in read()[0]} == {REEL, CLIP} and asked == []
-shares.file(CLIP).write_text(json.dumps({"shared": CLIP, "url": CLIP, "date": "2020-01-01T00:00:00", "tries": 9}))
+shares.file(CLIP).write_text(json.dumps({"shared": CLIP, "url": CLIP, "date": "2020-01-01T00:00:00", "tries": 9, "tried": ""}))
 shares.get = lambda url: shares.add(url) or get(url)
 assert {s["date"].year for s in read()[0]} == {datetime.now().year} and json.loads(shares.file(CLIP).read_text())["tries"] == 0
 shares.get = get
+
+# A try counts also when the build stops in it, and a folder that takes no file gets no request.
+shares.file(CLIP).unlink()
+shares.add(CLIP)
+
+
+def stop(url):
+    raise KeyboardInterrupt
+
+
+shares.get = stop
+try:
+    read()
+    raise AssertionError("must stop")
+except KeyboardInterrupt:
+    assert shares.load(shares.file(CLIP))["tries"] == 1
+shares.get, write, shares.write = get, shares.write, lambda share: exec("raise OSError('secretword')")
+assert read()[1] == "shares: skipped one, OSError\n" and asked == []
+shares.write = write
 shares.file(CLIP).unlink()
 (shares.FOLDER / "bad.json").write_text('secretword, "Ab"')
 assert len(read()[0]) == 2 and read()[1] == "shares: skipped one, JSONDecodeError\n"
@@ -173,20 +205,30 @@ with redirect_stderr(io.StringIO()):
     assert not any(x in "".join(sent) for x in ("http", "owner", "friend", "123")) and "Kites" in sent[0]
     assert interests.refresh_instagram(now) and len(sent) == 2
     assert instagram.recent(now + timedelta(days=31)) == []
+    # A second share of a post changes the order, so it makes topics again.
+    share = shares.load(shares.file(REEL))
+    shares.write(share | {"date": (now - timedelta(days=20)).isoformat()})
+    replies[:] = ["Kites and wind", "1"] * 2
+    assert interests.refresh_instagram(now) and len(sent) == 4
+    shares.add(REEL)
+    assert interests.refresh_instagram(now) and len(sent) == 6 and interests.refresh_instagram(now) and len(sent) == 6
 
 # A file goes away after 40 days. An error has no path: it goes to Telegram and the log.
 for path in shares.FOLDER.iterdir():
     os.utime(path, (time.time() - 41 * 86400,) * 2)
 os.environ["INTERESTS"] = "off"
 assert interests.main("refresh") == 0 and read() == ([], "") and list(shares.FOLDER.iterdir()) == []
-os.chmod(shares.FOLDER, 0)
+folder, shares.FOLDER = shares.FOLDER, tmp / "file"
+shares.FOLDER.touch()
 try:
     shares.add(REEL)
     raise AssertionError("a share that is not saved must raise")
 except OSError as e:
-    assert str(e) == "the share was not saved, PermissionError"
+    assert str(e) == "the share was not saved, FileExistsError"
 fed.clear()
-assert bot.handle({"text": f"{REEL} https://x.example/a"})["text"] == "Added: Title\nError: the share was not saved, PermissionError\n\nFEED" and len(fed) == 1
+assert bot.handle({"text": f"{REEL} https://x.example/a"})["text"] == "Added: Title\nError: the share was not saved, FileExistsError\n\nFEED" and len(fed) == 1
+shares.FOLDER = folder
+os.chmod(folder, 0)
 try:
     shares.read()
     raise AssertionError("an unreadable folder must raise")

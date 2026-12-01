@@ -204,7 +204,7 @@ def refresh_instagram(now: datetime) -> bool:
     if not posts:
         saved.unlink(missing_ok=True)
         return False
-    key = hashlib.sha256(repr((sorted(p._replace(date=None) for p in posts), CAPTION_INSTRUCTIONS, CHECK)).encode()).hexdigest()
+    key = hashlib.sha256(repr((sorted(p if p.kind == "shared" else p._replace(date=None) for p in posts), CAPTION_INSTRUCTIONS, CHECK)).encode()).hexdigest()
     if saved.exists() and stamp.exists() and stamp.read_text() == key:
         saved.touch()
         return True

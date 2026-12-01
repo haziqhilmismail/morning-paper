@@ -209,7 +209,7 @@ Share an Instagram reel or post, or a TikTok, to the [Telegram bot](#use-the-tel
 
 The bot only stores the link of a post, in `~/paper-shares`, a folder that only your user can open. The link doesn't go to the Shared feed or the log. At the next build `shares.py` opens the post's public page without a login, reads the description, hashtags and username, and the description goes through the same two Claude calls. It never downloads the video or follows a redirect, except from a TikTok short link to its post.
 
-When a page can't be read, the next build tries again, and after 10 builds it gives up on that link. Posts from private accounts always end up there. So will everything from one of the two sites if it changes its pages, and then the build log keeps saying `shares: 3 without a description`. Files are deleted after 40 days, also when Interests is off. The log never names a post.
+When a page can't be read, the next day's first build tries again, and after 10 days it gives up on that link. Posts from private accounts always end up there. So will everything from one of the two sites if it changes its pages, and then the build log keeps saying `shares: 3 without a description`. Files are deleted after 40 days, also when Interests is off. The log never names a post.
 
 Run `python3 test_shares.py` after you change this.
 

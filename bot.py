@@ -268,17 +268,21 @@ def handle(msg):
     urls = links(msg)
     if not urls:
         return {"text": HELP, "reply_markup": KEYBOARD}
-    posts = list(dict.fromkeys(filter(None, map(shares.canonical, urls))))
+    posts, rest = set(), []
+    for u in urls:
+        if post := shares.canonical(u):
+            posts.add(post)
+        else:
+            rest.append(u)
     try:
         for post in posts:
             shares.add(post)
         added = f"\nAdded {len(posts)} post{'s' * (len(posts) > 1)} to your interests." if posts else ""
     except OSError as e:
         added = f"\nError: {e}"
-    urls = [u for u in urls if not shares.canonical(u)]
-    if not urls:
+    if not rest:
         return {"text": added.strip()}
-    new = [[date.today().isoformat(), u, fetch(u).replace("\t", " ")] for u in urls]
+    new = [[date.today().isoformat(), u, fetch(u).replace("\t", " ")] for u in rest]
     old = add(new)
     note = added + "".join(f"\nMoved the oldest link to the archive: {name(r)}" for r in old)
     reply = view()

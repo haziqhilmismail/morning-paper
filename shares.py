@@ -22,9 +22,10 @@ TRIES, KEEP_DAYS = 10, 40
 MAX_SECONDS = 120  # of one build, for all posts together
 MAX_BYTES = 3_000_000
 POST = ("https://www.instagram.com/p/", "https://www.tiktok.com/@_/video/")
-INSTAGRAM = re.compile(r"/(?:(?!share/)[\w.]+/)?(?:reels?|p)/([\w-]{1,60})/?", re.A)
-TIKTOK = re.compile(r"/(?:@[\w.-]*/(?:video|photo)|v)/(\d{1,30})(?:\.html)?/?", re.A)
-SHORT = re.compile(r"/(\w{1,30})/?", re.A)
+TAIL = r"(?:/(?:[^a-zA-Z0-9/].*)?|[^\w/-].*)?"  # text that touches a link must not make it a link for the feed
+INSTAGRAM = re.compile(r"/(?:(?!(?:share|stories)/)[\w.]+/)?(?:reels?|p)/(?!audio(?:/|$))([\w-]{1,60})" + TAIL, re.A)
+TIKTOK = re.compile(r"/(?:@[\w.-]*/(?:video|photo)|v)/(\d{1,30})" + TAIL, re.A)
+SHORT = re.compile(r"/(\w{1,30})" + TAIL, re.A)
 SITE = {f"{sub}{site}.com": site for site in ("instagram", "tiktok") for sub in ("", "www.", "m.")}
 
 
@@ -37,7 +38,7 @@ def canonical(url: str) -> str:
         return ""
     if parts.scheme not in ("http", "https"):
         return ""
-    site, path = SITE.get(host), parts.path.rstrip("!*'\"…”’)")  # what can touch a link in a message
+    site, path = SITE.get(host), parts.path
     if site == "instagram" and (m := INSTAGRAM.fullmatch(path)):
         return f"{POST[0]}{m[1]}/"
     if site == "tiktok" and (m := TIKTOK.fullmatch(path)):
@@ -82,8 +83,9 @@ def add(url: str):
     """`url` is a canonical one. A second share of a post restarts its clock, and keeps its description."""
     try:
         FOLDER.mkdir(mode=0o700, exist_ok=True)
+        FOLDER.chmod(0o700)
         prune()
-        write({"shared": url, "url": url} | load(file(url)) | {"date": datetime.now().isoformat(timespec="seconds"), "tries": 0})
+        write({"shared": url, "url": url} | load(file(url)) | {"date": datetime.now().isoformat(timespec="seconds"), "tries": 0, "tried": ""})
     except OSError as e:  # its text has the path, and so the id of the post
         raise OSError(f"the share was not saved, {type(e).__name__}") from None
 
@@ -137,27 +139,27 @@ def describe(url: str) -> dict:
 
 
 def read() -> list[dict]:
-    """The shares that have a description. The others get one more try, up to TRIES builds."""
+    """The shares that have a description. The others get one more try, once a day and up to TRIES times."""
     if not FOLDER.exists():
         return []
-    found, failed, end = [], 0, time.monotonic() + MAX_SECONDS
+    found, failed, end, today = [], 0, time.monotonic() + MAX_SECONDS, f"{datetime.now():%F}"
     for path in [p for p in FOLDER.iterdir() if p.suffix == ".json"]:
         try:
             share = json.loads(path.read_text())
             if "caption" not in share:
-                if share["tries"] >= TRIES or time.monotonic() > end:
+                if share["tries"] >= TRIES or share["tried"] == today or time.monotonic() > end:
                     continue
-                share["tries"] += 1
+                share |= {"tries": share["tries"] + 1, "tried": today}
+                write(share)  # first, so that a build that stops here also counts
                 try:
-                    share |= describe(share["url"])
+                    described = describe(share["url"])
                 except Exception:  # a changed page can raise any type
                     failed += 1
-                if (newer := load(path)).get("date", share["date"]) != share["date"]:  # shared again in the meantime
-                    share |= {"date": newer["date"], "tries": newer["tries"]}
+                    continue
+                share |= load(path) | described  # load: it can be shared again in the meantime
                 write(share)
-            if "caption" in share:
-                share["date"] = datetime.fromisoformat(share["date"])
-                found.append(share)
+            share["date"] = datetime.fromisoformat(share["date"])
+            found.append(share)
         except Exception as e:  # its text can have the id of the post
             print(f"shares: skipped one, {type(e).__name__}", file=sys.stderr)
     if failed:
