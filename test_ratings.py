@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from feeds import add_footers
-from ratings import update
+from ratings import VALUES, update
 
 NOW = int(time.time())
 ROOT = Path(tempfile.mkdtemp())
@@ -82,6 +82,14 @@ assert len(show()) == 2
 assert show()[0] == "good | Three | c.com | Shared link | shared"
 kindle({C: ("none", NOW - 1)}, NOW - 1)
 assert len(show()) == 2
+
+# A tap with a value from a newer plugin waits until this code knows the value.
+kindle({B: ("superb", NOW - 0.8)}, NOW - 0.8)
+before = show()
+assert show() == before
+VALUES["superb"] = "great"
+assert show()[0].startswith("great | Two") and show() == show()
+del VALUES["superb"]
 
 # Caddy compresses a rolled log.
 (ROOT / "data/logs/reading.log").unlink()
