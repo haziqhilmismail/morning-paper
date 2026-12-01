@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Telegram bot: links sent from my own chat go into the Shared feed. /now rebuilds the paper.
 
-Instagram and TikTok posts are only a signal for the Interests section (shares.py): they go to no feed and no log. A profile or
-another page of these sites is a link like any other.
+A post that shares.py accepts is only a signal for the Interests section: it goes to no feed and no log.
 
 Appends "YYYY-MM-DD<TAB>url<TAB>title" to data/shared.tsv and writes the newest links to
 www/feeds/shared.xml with each article's text. The server fetches the articles, so the
@@ -194,8 +193,7 @@ def write_feed():
 KEYBOARD = {"keyboard": [[{"text": "📋 Feed"}, {"text": "🗄 Archive"}], [{"text": "🗞 Rebuild paper"}]],
             "resize_keyboard": True, "is_persistent": True}
 HELP = ("Send me an article link. I add it to the Shared feed, and News Downloader gets it at the next sync.\n"
-        f"The feed keeps the {KEEP} newest links. Older links move to the archive. Links already on the e-reader stay there.\n"
-        "Instagram and TikTok posts go to your interests, not to the feed.")
+        f"The feed keeps the {KEEP} newest links. Older links move to the archive. Links already on the e-reader stay there.")
 
 
 DEVICES = HERE / "data" / "devices.tsv"
@@ -270,7 +268,7 @@ def handle(msg):
         return {"text": HELP, "reply_markup": KEYBOARD}
     posts, rest = set(), []
     for u in urls:
-        if post := shares.canonical(u):
+        if post := shares.accepted(u):
             posts.add(post)
         else:
             rest.append(u)

@@ -39,7 +39,7 @@ for url in ("https://instagram.com.evil.example/reel/Ab/", "https://evilinstagra
 # Text that touches a link does not send a post to the feed.
 for link, post in [("https://instagram.com/reel/Ab", "https://www.instagram.com/p/Ab/"), ("https://www.tiktok.com/@a.b/video/12", "https://www.tiktok.com/@_/video/12"),
                    ("https://vm.tiktok.com/Zab", "https://vm.tiktok.com/Zab/"), ("https://www.tiktok.com/t/Zab", "https://www.tiktok.com/t/Zab/")]:
-    for tail in ("/:", "/]", ":", "]", "`", "/_", "/-", "/'s", "'s", "/🔥wow", "🔥", "/\u200b", "。", "|", "/&"):
+    for tail in (("/wow", "/2", "//", "/https://instagram.com/reel/Cd/") if "instagram" in link else ()) + ("/:", "/]", ":", "]", "`", "/_", "/-", "/'s", "'s", "/🔥wow", "🔥", "/\u200b", "。", "|", "/&"):
         for text in (link + tail, f"({link}{tail})", f"({link}{tail}.)"):
             assert [shares.canonical(u) for u in bot.links({"text": text})] == [post], text
 
@@ -118,6 +118,17 @@ bot.fetch = lambda url: "Title"
 bot.add = lambda rows: fed.extend(rows) or []
 bot.view = lambda: {"text": "FEED"}
 asked[:] = []
+assert not shares.TAKE_TIKTOK
+for setting in (None, "", "off", "chats", "on", "instagram"):
+    os.environ.pop("INTERESTS", None) if setting is None else os.environ.update(INTERESTS=setting)
+    for url in (REEL, CLIP, SHORT, "https://www.tiktok.com/t/Zab/", "https://x.example/a"):
+        fed.clear()
+        taken = setting == "instagram" and url == REEL
+        assert bot.handle({"text": url})["text"] == ("Added 1 post to your interests." if taken else "Added: Title\n\nFEED"), (setting, url)
+        assert [r[1] for r in fed] == ([] if taken else [url]) and shares.FOLDER.exists() == (shares.file(REEL).exists()) == (setting == "instagram")
+        assert asked == []
+    fed.clear()
+shares.TAKE_TIKTOK = True
 assert bot.handle({"text": "look https://www.instagram.com/reel/Ab/?igsh=secretword. https://instagram.com/p/Ab/"}) == {"text": "Added 1 post to your interests."}
 assert bot.handle({"text": f"{SHORT} https://x.example/a"})["text"] == "Added: Title\nAdded 1 post to your interests.\n\nFEED"
 assert bot.handle({"text": "https://y.example/a"})["text"] == "Added: Title\n\nFEED"
@@ -218,6 +229,7 @@ for path in shares.FOLDER.iterdir():
     os.utime(path, (time.time() - 41 * 86400,) * 2)
 os.environ["INTERESTS"] = "off"
 assert interests.main("refresh") == 0 and read() == ([], "") and list(shares.FOLDER.iterdir()) == []
+os.environ["INTERESTS"] = "instagram"
 folder, shares.FOLDER = shares.FOLDER, tmp / "file"
 shares.FOLDER.touch()
 try:

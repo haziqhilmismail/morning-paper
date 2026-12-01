@@ -18,12 +18,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 FOLDER = Path.home() / "paper-shares"
+TAKE_TIKTOK = False  # it sends a bot check page in place of the post. Off, its links go to the feed.
 TRIES, KEEP_DAYS = 10, 40
 MAX_SECONDS = 120  # of one build, for all posts together
 MAX_BYTES = 3_000_000
 POST = ("https://www.instagram.com/p/", "https://www.tiktok.com/@_/video/")
 TAIL = r"(?:/(?:[^a-zA-Z0-9/].*)?|[^\w/-].*)?"  # text that touches a link must not make it a link for the feed
-INSTAGRAM = re.compile(r"/(?:(?!(?:share|stories)/)[\w.]+/)?(?:reels?|p)/(?!audio(?:/|$))([\w-]{1,60})" + TAIL, re.A)
+INSTAGRAM = re.compile(r"/(?:(?!(?:share|stories)/)[\w.]+/)?(?:reels?|p)/(?!audio(?:/|$))([\w-]{1,60})(?:[^\w-].*)?", re.A)
 TIKTOK = re.compile(r"/(?:@[\w.-]*/(?:video|photo)|v)/(\d{1,30})" + TAIL, re.A)
 SHORT = re.compile(r"/(\w{1,30})" + TAIL, re.A)
 SITE = {f"{sub}{site}.com": site for site in ("instagram", "tiktok") for sub in ("", "www.", "m.")}
@@ -48,6 +49,14 @@ def canonical(url: str) -> str:
     if host in ("vm.tiktok.com", "vt.tiktok.com") and (m := SHORT.fullmatch(path)):
         return f"https://{host}/{m[1]}/"
     return ""
+
+
+def accepted(url: str) -> str:
+    """The canonical URL of a post that counts, or "" when the link belongs in the feed."""
+    if os.environ.get("INTERESTS") != "instagram":
+        return ""
+    post = canonical(url)
+    return post if TAKE_TIKTOK or post.startswith(POST[0]) else ""
 
 
 def file(url: str) -> Path:

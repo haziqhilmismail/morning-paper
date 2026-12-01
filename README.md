@@ -71,7 +71,7 @@ flowchart TD
 
 Everything except the two devices, Telegram and GitHub runs on your server. `paper-web`, `paper-dav` and the build run in Docker, and systemd starts the rest. Claude runs in a container when you set `CLAUDE_CONTAINER`, and on the host when you don't. `hidden.py` runs on the host right before the build and writes `data/hidden.json`. It uses your ratings and the phone log, and the e-reader's page statistics only for editions made before **This week**. The build container has `fetch.py`, `frontpage.py`, `week.py` and the upstream EPUB build. All traffic from the e-reader and the phone goes through Caddy: News Downloader gets the feeds and editions, and the statistics sync and the rating plugin upload to `paper-dav`. Caddy writes the phone's reading sessions and ratings to its log.
 
-The bot and the automatic update are optional. The bot starts a run when you send `/now`, and puts the links you send straight in the Shared feed, without Claude. Instagram and TikTok posts are the exception: they go to your interests. `deploy.sh` waits while a paper is being made, and restarts the bot or the containers only when their files changed.
+The bot and the automatic update are optional. The bot starts a run when you send `/now`, and puts the links you send straight in the Shared feed, without Claude. With `INTERESTS=instagram`, Instagram posts go to your interests instead. `deploy.sh` waits while a paper is being made, and restarts the bot or the containers only when their files changed.
 
 ## How a daily run works
 
@@ -205,11 +205,13 @@ Run `python3 test_instagram.py` after you change this.
 
 #### From posts you share with the bot
 
-Share an Instagram reel or post, or a TikTok, to the [Telegram bot](#use-the-telegram-bot). It counts as one of the Instagram posts above, so it needs `INTERESTS=instagram` too, but you don't need an export. A share weighs as much as two saves. It fades and drops out after 30 days like the rest, and sharing a post again restarts its clock.
+With `INTERESTS=instagram`, you can share an Instagram reel or post to the [Telegram bot](#use-the-telegram-bot) and it counts as one of the posts above, even if you have no export. With any other setting the link goes to the Shared feed. The bot reads the setting when it starts, so run `systemctl --user restart paper-bot.service` after you change it. A share weighs as much as two saves. It fades and drops out after 30 days like the rest, and sharing a post again restarts its clock.
 
-The bot only stores the link of a post, in `~/paper-shares`, a folder that only your user can open. The link doesn't go to the Shared feed or the log. At the next build `shares.py` opens the post's public page without a login, reads the description, hashtags and username, and the description goes through the same two Claude calls. It never downloads the video or follows a redirect, except from a TikTok short link to its post.
+The bot only stores the link of a post, in `~/paper-shares`, a folder that only your user can open. The link doesn't go to the Shared feed or the log. At the next build `shares.py` opens the post's public page without a login, reads the description, hashtags and username, and the description goes through the same two Claude calls. It never downloads the video or follows a redirect.
 
-When a page can't be read, the next day's first build tries again, and after 10 days it gives up on that link. Posts from private accounts always end up there. So will everything from one of the two sites if it changes its pages, and then the build log keeps saying `shares: 3 without a description`. Files are deleted after 40 days, also when Interests is off. The log never names a post.
+When a page can't be read, the next day's first build tries again, and after 10 days it gives up on that link. Posts from private accounts always end up there. So will every post if Instagram changes its pages, and then the build log keeps saying `shares: 3 without a description`. Files are deleted after 40 days, also when Interests is off. The log never names a post.
+
+TikTok links go to the Shared feed for now. The code can read them, but in December 2026 TikTok started to answer my server with a bot check instead of the video page. `TAKE_TIKTOK` in `shares.py` turns them on.
 
 Run `python3 test_shares.py` after you change this.
 
@@ -347,7 +349,7 @@ A banner asks you to install the reader as an app. On an iPhone, it tells you to
 
 ## Use the Telegram bot
 
-The bot adds the links that you send it to the Shared feed, `www/feeds/shared.xml`. Instagram and TikTok posts go [to your interests](#from-posts-you-share-with-the-bot) instead. The feed holds the 10 newest links. When you send link 11, the bot moves the oldest link to the archive. The bot fetches each article on the server and puts its text in the feed. Entry 7 of `feed_config.lua` reads it, and News Downloader saves each article in a `Shared` folder. The e-reader opens no other site. The links do not go into the paper.
+The bot adds the links that you send it to the Shared feed, `www/feeds/shared.xml`. With `INTERESTS=instagram`, Instagram posts go [to your interests](#from-posts-you-share-with-the-bot) instead. The feed holds the 10 newest links. When you send link 11, the bot moves the oldest link to the archive. The bot fetches each article on the server and puts its text in the feed. Entry 7 of `feed_config.lua` reads it, and News Downloader saves each article in a `Shared` folder. The e-reader opens no other site. The links do not go into the paper.
 
 The bot shows a menu with 3 buttons: **📋 Feed**, **🗄 Archive** and **🗞 Rebuild paper**. The feed and the archive list each link with buttons: **Archive** and **Delete** in the feed, and **Restore** in the archive. Each link shows its title (tap it to open the article), its site and the date that you added it. The commands `/list`, `/archived` and `/now` do the same as the menu.
 
