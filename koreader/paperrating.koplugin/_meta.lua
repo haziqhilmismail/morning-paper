@@ -1,4 +1,5 @@
 return {
     fullname = "Paper ratings",
-    description = "Handles the like and dislike links at the end of Morning Paper articles and feed posts.",
+    version = "2",
+    description = "Handles the Bad, Good and Great links at the end of Morning Paper articles and feed posts.",
 }

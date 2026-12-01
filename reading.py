@@ -1,30 +1,20 @@
-#!/usr/bin/env python3
-"""Print what I read in the last 30 days, one "title | source | minutes" line each, for curate.sh.
-
-Only feed posts and paper articles count, never books. KOReader's statistics hold no file path, so:
-- A feed post is a title that was in one of the feeds. data/feed_titles.txt keeps every title seen.
+"""What the e-reader's statistics say about reading. KOReader stores no file path, so:
+- A feed post or a shared link is a book of its own, known by its title.
 - A paper edition is known by its KOReader file hash. Each edition gets a page map in data/pages/, because
   the server deletes old editions and KOReader stores only (page, total pages).
-Usage: reading.py [YYYY-MM-DD], the first day that counts.
 """
 import hashlib
 import html
 import json
 import re
 import sqlite3
-import sys
-import time
 import zipfile
-from collections import defaultdict
-from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
-from rules import one_line, read_lines
+from rules import one_line
 
-ROOT = Path(__file__).resolve().parent
-DATA, WWW = ROOT / "data", ROOT / "www"
-DAYS, LIMIT, MIN_SECONDS = 30, 15, 60
+PAGE_SECONDS = 15  # a shorter visit is a flip. On 13 real posts, 10 and 15 agreed on which were read in full, and 20 lost 3 of 10
+CELLS = 1000
 # The page model: an article's length is its number of lines of text. Measured against KOReader's own layout
 # of 3 editions at font sizes 16 to 32. ponytail: a page near an article's edge counts for no article, and
 # an exact map would need KOReader on the server.
@@ -38,25 +28,6 @@ ROW_LINES, OLD_LIST = 4, "<h2>More in this edition</h2>"
 
 def norm(title: str) -> str:
     return " ".join(re.sub(r"\W+", " ", html.unescape(title)).lower().split())
-
-
-def feed_titles() -> set[str]:
-    """Every title that the feeds and the Telegram links had, kept across runs."""
-    path = DATA / "feed_titles.txt"
-    known = set(read_lines(path))
-    found = set(known)
-    for feed in WWW.glob("feeds/*.xml"):
-        if feed.name != "paper.xml":
-            for t in re.findall(r"<item>.*?<title>(.*?)</title>", feed.read_text(), re.S):
-                found.add(norm(re.sub(r"<!\[CDATA\[|\]\]>", "", t)))
-    for links in (DATA / "shared.tsv", DATA / "archive.tsv"):
-        for line in read_lines(links):
-            if len(cells := line.split("\t")) > 2:
-                found.add(norm(cells[2]))
-    found.discard("")
-    if found != known:
-        path.write_text("\n".join(sorted(found)) + "\n")
-    return found
 
 
 def partial_md5(path: Path) -> str:
@@ -82,7 +53,7 @@ def lines_of(page: str) -> int:
     return round(total)
 
 
-def map_editions(data: Path = DATA, www: Path = WWW) -> None:
+def map_editions(data: Path, www: Path) -> None:
     (data / "pages").mkdir(exist_ok=True)
     for epub in www.glob("editions/[!.]*.epub"):
         out = data / "pages" / f"{partial_md5(epub)}.json"
@@ -115,79 +86,40 @@ def spans(total: int, articles: list[list]):
         start = end
 
 
-def article_at(page: int, total: int, articles: list[list]) -> str | None:
-    """The title of the article on this page, or None near an edge or on the front page, or "" in the week list."""
-    edge = edge_pages(total)
-    for title, start, end in spans(total, articles):
-        if start + edge <= page < end - edge:
-            return title
-    return None
-
-
 def page_maps(data: Path) -> dict[str, list]:
     return {p.stem: json.loads(p.read_text()) for p in data.glob("pages/*.json")}
 
 
-def kindle(since: float, feeds: set[str]) -> tuple[dict, dict]:
-    """Seconds by title: (feed posts, paper articles)."""
-    posts, paper = defaultdict(int), defaultdict(int)
-    path = DATA / "koreader" / "statistics.sqlite3"
+def page_visits(root: Path, columns: str) -> list[tuple]:
+    """The rows of KOReader's statistics, oldest first."""
+    path = root / "data" / "koreader" / "statistics.sqlite3"
     if not path.exists():
-        return posts, paper
+        return []
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    maps = page_maps(DATA)
     try:
-        for title, md5, page, total, seconds in db.execute(
-                "SELECT b.title, b.md5, p.page, p.total_pages, p.duration FROM page_stat_data p"
-                " JOIN book b ON b.id = p.id_book WHERE p.start_time > ?", (since,)):
-            if md5 in maps:
-                if article := article_at(page, total, maps[md5]):
-                    paper[one_line(article)] += seconds
-            elif norm(title or "") in feeds:
-                posts[one_line(title)] += seconds
+        return db.execute(f"SELECT {columns} FROM page_stat_data p JOIN book b ON b.id = p.id_book ORDER BY p.start_time").fetchall()
     finally:
         db.close()
-    return posts, paper
 
 
-def phone(since: float) -> dict:
-    """Seconds by title from the phone reader's session log (progress.js), past the first screens."""
-    seconds, progress = defaultdict(int), defaultdict(int)
-    for path in DATA.glob("logs/reading*.log"):
-        for line in path.read_text().splitlines():
-            try:
-                entry = json.loads(line)
-                q = {k: v[0] for k, v in parse_qs(urlsplit(entry["request"]["uri"]).query).items()}
-                if entry["ts"] >= since and "r" not in q:  # r is a like or dislike, not a session
-                    title = one_line(q["t"])
-                    seconds[title] += int(q.get("s", 0))
-                    progress[title] = max(progress[title], int(q.get("p", 0)))
-            except (ValueError, KeyError, TypeError):
-                continue
-    return {t: s for t, s in seconds.items() if progress[t] > 10}
+def posts(root: Path, since: float = 0) -> dict[str, tuple[float, float]]:
+    """norm(title) -> (part read, last time) of each KOReader book without an author, from its own pages.
 
-
-def main() -> None:
-    since = max(time.time() - DAYS * 86400, datetime.fromisoformat(sys.argv[1]).timestamp() if sys.argv[1:] else 0)
-    posts, paper = defaultdict(int), defaultdict(int)
-    try:
-        map_editions()
-        posts, paper = kindle(since, feed_titles())
-    except (OSError, ValueError, sqlite3.Error, zipfile.BadZipFile) as e:
-        print(f"Kindle reading: {e}", file=sys.stderr)  # the phone's reading still counts
-    for title, s in phone(since).items():
-        paper[title] += s
-    for source, read in (("feed post", posts), ("Morning Paper article", paper)):
-        for title, s in sorted(read.items(), key=lambda r: -r[1])[:LIMIT]:
-            if s >= MIN_SECONDS:
-                print(f"{title} | {source} | {s // 60}")
+    A feed post or a shared link is one book, so its page numbers give the part directly. Another font size
+    gives another number of pages, so the pages become cells. The same post can also be two books."""
+    cells, pages, last = {}, {}, {}
+    for title, author, page, total, seconds, at in page_visits(root, "b.title, b.authors, p.page, p.total_pages, p.duration, p.start_time"):
+        # News Downloader writes no author. A real book has one, so a novel with the title of a post does not count.
+        if author not in (None, "", "N/A") or seconds < PAGE_SECONDS or at < since or not 1 <= page <= total:
+            continue
+        title = norm(one_line(title or ""))  # as ratings.py stores it
+        cells.setdefault(title, set()).update(range((page - 1) * CELLS // total, page * CELLS // total))
+        pages.setdefault(title, set()).add((page, total))
+        last[title] = at
+    # One page can be left open, or be all of a short post.
+    return {t: (len(c) / CELLS, last[t]) for t, c in cells.items() if len({p for p, _ in pages[t]}) > 1}
 
 
 if __name__ == "__main__":
     assert norm("A Title &amp; “More” ") == norm("A title & More")
-    sample = [["A", 100], ["B", 100], ["C", 2]]
-    assert article_at(1, 204, sample) is None and article_at(50, 204, sample) == "A" and article_at(150, 204, sample) == "B"
-    assert article_at(103, 204, sample) is None and all(article_at(p, 204, sample) != "C" for p in range(1, 205))
-    assert article_at(50, 202, [["", 100], ["A", 100]]) == "" and article_at(150, 202, [["", 100], ["A", 100]]) == "A"
     assert lines_of("<h2>T</h2><p>" + "x" * 51 + "</p><pre>a\n\nb</pre>") == 7
-    main()

@@ -40,7 +40,7 @@ def strip_paid(feed: str) -> tuple[str, int]:
 
 
 def add_footers(feed: str) -> str:
-    """Put the like and dislike links at the end of each post."""
+    """Put the rating links at the end of each post."""
     def add(m: re.Match) -> str:
         link = LINK.search(m[0])
         end = "]]></content:encoded>"

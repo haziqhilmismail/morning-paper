@@ -57,10 +57,10 @@ def rating(root, n, value, at):
     log(root, u=f"https://a.com/{n}", r=value, at=NOW.timestamp() + at)
 
 
-# Ratings: a like and a dislike hide from the next day, "none" does not, and a rerun of the day hides nothing more.
+# Ratings: any rating hides from the next day, "none" does not, and a rerun of the day hides nothing more.
 root = site(["A", "B", "C", "D"])
 rating(root, 0, "dislike", -50)
-rating(root, 1, "like", -50)
+rating(root, 1, "great", -50)
 rating(root, 2, "like", -50)
 rating(root, 2, "none", -40)
 (root / f"www/editions/morning-paper-{DAY1}-no1.epub").rename(root / "www/editions/morning-paper-2026-11-28-no1.epub")
@@ -72,7 +72,7 @@ assert hides(root)[0] == {0, 1}
 rating(root, 0, "none", -20)
 assert hides(root)[0] == {0, 1}
 assert hides(root, DAY3)[0] == {1, 3}
-assert ratings.update(root)["ratings"]["a.com/1?"]["r"] == "like"  # MY RATINGS keeps it
+assert ratings.update(root)["ratings"]["a.com/1?"]["r"] == "great"  # MY TASTE keeps it
 # An article that no edition had, because its run failed, stays new.
 root = site(["A"])
 edition(root, DAY1, -2 * 86400)

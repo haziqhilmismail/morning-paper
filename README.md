@@ -81,7 +81,7 @@ The bot and the automatic update are optional. The bot starts a run when you sen
 flowchart TD
 	start(["05:15 or /now"]) --> feeds["feeds.py<br/>gets your feeds"]
 	feeds --> curate["curate.sh<br/>asks Claude"]
-	topics[/"Topics, essays,<br/>reading, ratings,<br/>picked before"/] --> curate
+	topics[/"Topics, essays,<br/>taste scores,<br/>picked before"/] --> curate
 	curate --> answer{"Any<br/>answer?"}
 	answer -- "yes" --> seen{"Picked on an<br/>earlier day?"}
 	answer -- "no" --> queue["Queue"]
@@ -116,28 +116,43 @@ If Claude fails or gives only repeats, the run goes on with what's in the queue,
 Each run does these steps:
 
 1. `feeds.py` downloads the feeds in `feeds.txt` to `www/feeds/1.xml` to `www/feeds/6.xml`. It removes paid posts: Substack previews, and posts where the publisher put its own paywall in the text.
-2. `curate.sh` sends your topics, a list of new essays (`essays.py`) and what you read in the last 30 days (`reading.py`) to the Claude CLI. Your topics set how many articles you get, and Claude adds 2 that are like your reading. It picks essays from the list first and searches the web for the rest. It also gets the titles and URLs of earlier picks (14 days, or 90 for essays), and it's told not to give the same article, story or argument again unless something major has changed. If an old URL comes back anyway, `picked.py` drops it. Articles from the same day (in `PAPER_TZ`) don't count. Run `/now` again and Claude can pick them once more, so you still get a full edition. Only the ones that failed the checks today stay out.
+2. `curate.sh` sends your topics, a list of new essays (`essays.py`) and your taste scores (`taste.py`) to the Claude CLI. Your topics set how many articles you get, and Claude adds 2 that are like your reading. It picks essays from the list first and searches the web for the rest. It also gets the titles and URLs of earlier picks (14 days, or 90 for essays), and it's told not to give the same article, story or argument again unless something major has changed. If an old URL comes back anyway, `picked.py` drops it. Articles from the same day (in `PAPER_TZ`) don't count. Run `/now` again and Claude can pick them once more, so you still get a full edition. Only the ones that failed the checks today stay out.
 3. Claude returns each URL with a section name, for example `Malaysia`, most important first, plus 3 spares (and 1 more for Interests, which can't replace anything else). `picked.py` writes the URLs to `data/queue.txt`, the spares to `data/spares.txt`, and the sections and the order to `data/topics.tsv`.
-4. The upstream build fetches each URL, extracts the text, and makes an EPUB. `fetch.py` checks each article as it arrives. If one can't be fetched, or is too short, too old or behind a paywall, a spare takes its place. The limits come from `sections.txt`. A page counts as paid when it says so (`isAccessibleForFree`), or when its text asks you to join or log in to keep reading. Articles leave the paper 7 days after publication, and essays 7 days after they arrive. `frontpage.py` runs this build and gives it a text front page in black, in place of the upstream front page of images with gray text. The lead story is the one that Claude put first in the newest curation. The other stories are in sections, and a story without a section goes into **More reads**. Only new articles get a place there, and a new article is one fetched after the newest edition in `www/editions/` came out. An article from earlier today that this run picked again is new too, so a second run on the same day has a complete front page. They come first in the contents and in the reading order. Other articles you already got this week, including any from today that weren't picked again, stay in the paper after them, marked **Earlier this week**, until you rate or finish them. After the front page, `week.py` adds **This week**: every article in the edition, one per row, with a small photo, a short description, the section, the site, the date and the reading time. The contents list the front page, **This week** and the new articles. The earlier ones sit folded under the last of these, because KOReader takes its chapter titles and page counts from the contents. If **This week** can't be built, they get their own heading in the contents instead. If nothing is new, the front page says so and shows the earlier stories. Each article ends with its top 3 reader comments, under their own heading, and the Like and Dislike links. Upstream's list of the other articles is taken out. `comments.py` gets them from the Substack API (most liked first) or from a WordPress page (in page order), and leaves them out on any other site. The photos are grayscale and show the full image, with no crop. If the text front page fails, the EPUB gets the upstream front page.
+4. The upstream build fetches each URL, extracts the text, and makes an EPUB. `fetch.py` checks each article as it arrives. If one can't be fetched, or is too short, too old or behind a paywall, a spare takes its place. The limits come from `sections.txt`. A page counts as paid when it says so (`isAccessibleForFree`), or when its text asks you to join or log in to keep reading. Articles leave the paper 7 days after publication, and essays 7 days after they arrive. `frontpage.py` runs this build and gives it a text front page in black, in place of the upstream front page of images with gray text. The lead story is the one that Claude put first in the newest curation. The other stories are in sections, and a story without a section goes into **More reads**. Only new articles get a place there, and a new article is one fetched after the newest edition in `www/editions/` came out. An article from earlier today that this run picked again is new too, so a second run on the same day has a complete front page. They come first in the contents and in the reading order. Other articles you already got this week, including any from today that weren't picked again, stay in the paper after them, marked **Earlier this week**, until you rate or finish them. After the front page, `week.py` adds **This week**: every article in the edition, one per row, with a small photo, a short description, the section, the site, the date and the reading time. The contents list the front page, **This week** and the new articles. The earlier ones sit folded under the last of these, because KOReader takes its chapter titles and page counts from the contents. If **This week** can't be built, they get their own heading in the contents instead. If nothing is new, the front page says so and shows the earlier stories. Each article ends with its top 3 reader comments, under their own heading, and the rating links. Upstream's list of the other articles is taken out. `comments.py` gets them from the Substack API (most liked first) or from a WordPress page (in page order), and leaves them out on any other site. The photos are grayscale and show the full image, with no crop. If the text front page fails, the EPUB gets the upstream front page.
 5. `run.sh` copies the EPUB to `www/editions/` and writes `www/feeds/paper.xml`, a feed of the 7 newest editions.
 6. `reader.py` turns each edition into web pages in `www/read/`, for a phone browser.
 
 ### When an article leaves the paper
 
-An article you liked, disliked or finished is gone from the next day's paper. Until then it stays, so `/now` on the same day still shows everything you had that morning. If you undo a rating, the article comes back the next day while it's still in its 7 days, unless you also finished it. `hidden.py` makes the list in `data/hidden.json` right before the build, and the stored article stays on the server, so your ratings and reading still shape the picks.
+An article you rated or finished is gone from the next day's paper. Until then it stays, so `/now` on the same day still shows everything you had that morning. If you undo a rating, the article comes back the next day while it's still in its 7 days, unless you also finished it. `hidden.py` makes the list in `data/hidden.json` right before the build, and the stored article stays on the server, so your ratings and reading still shape the picks.
 
 Finishing is harder to detect than a rating, so the rule prefers to miss one:
 
-- On the phone, you reached the Like and Dislike buttons and spent at least half of the normal reading time (200 words a minute). The first minute of each visit doesn't count, because an open page that nobody touches adds up to a minute.
+- On the phone, you reached the rating buttons and spent at least half of the normal reading time (200 words a minute). The first minute of each visit doesn't count, because an open page that nobody touches adds up to a minute.
 - On the e-reader, this works only for editions made before **This week** existed. Newer editions have no list of links between the articles, so the page numbers alone can't show safely which one you read. Rate those to make them leave. For the old editions, you opened the article with a link on the front page, and at least 80% of its lines were on pages that you kept open for at least half of their normal reading time, in one go. Every edition with the article counts, but reading the same half twice is still half.
 
 An article always stays until you rate it if it shares its title with another stored article. The same goes for an article under 2 pages long when only the e-reader saw it. If the statistics, the log or the ratings can't be read, that source hides nothing and the paper still comes out. When nothing at all is left to show, there's no edition that day and `run.sh` stops with an error.
 
-### How ratings change the picks
+### How reading and ratings change the picks
 
-`ratings.py` merges the taps from the phone and the e-reader, and the newest tap on an article wins. `curate.sh` gives Claude the result as MY RATINGS, with up to 30 likes and 30 dislikes and at most 5 from one writer or site. A rating stops counting after 90 days.
+Every article you read or rate gets points, the same for a shared link, a feed post and a paper article. Who chose it makes no difference.
 
-With fewer than 5 ratings, they only break ties. From 5 on, a writer or site with 2 more dislikes than likes gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 more dislikes than likes, it gets none, whatever the total. Your topics and their numbers in `my-prompt.txt` always come first. If you never rate anything, the prompt doesn't change.
+| What you did | Points |
+|---|---|
+| Opened it and left early | 0 |
+| Read about a quarter (20% or more) | +1 |
+| Read most of it (80% or more) | +3 in place of the +1 |
+| Rated it Bad | -3, and the reading doesn't count |
+| Rated it Good | +2 on top of the reading |
+| Rated it Great | +4 on top of the reading |
+
+An article you never opened or rated isn't neutral, it's unknown, so it has no score. Points fade by half every 30 days. `ratings.py` merges the taps from the phone and the e-reader, and the newest tap on an article wins. Old Like and Dislike taps count as Good and Bad. `taste.py` adds the reading and gives Claude the result as MY TASTE: up to 30 articles above 0 and 30 below, at most 5 of each from one writer or site, and nothing older than 90 days.
+
+Reading counts by how much of the article you saw, and time matters only as a minimum. A feed post or a shared link is a separate book in KOReader, so its page numbers give the part directly. A page counts after 15 seconds and at least 2 pages must count, which means a page left open adds nothing after its first 15 seconds. On the phone, the part can't be larger than your active time allows at twice the normal reading speed. For the paper on the e-reader, the rules under **When an article leaves the paper** apply, and when they can't tell which article you read, your reading stays unknown. So on the e-reader, rate the paper's articles: in editions with **This week**, only a rating counts.
+
+`python3 taste.py rows` prints the scores as JSON lines (`taste.rows()` in code), one row for each article with a rating or with reading that could be measured: `key` (the URL without tracking), `title`, `source`, `section`, `origin` (shared, feed or paper), `part`, `rating`, `points`, `score` (the points after the fading), `date`, `at` and `rated_at`. The rows are computed again each time and nothing is stored, so a rerun with the same data gives the same rows. `python3 taste.py origins` shows how many articles from each origin you read and rated.
+
+With fewer than 5 ratings, a rating of an article that you didn't read at least a quarter of only breaks ties. A Bad counts 1 against its writer or site, a Good takes 1 off and a Great takes 2 off. From 5 ratings on, a writer or site at 2 or more gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 or more, it gets none, whatever the total. Your topics and their numbers in `my-prompt.txt` always come first. If you never read or rate anything, the prompt has no scores and there are no **Your reading** picks.
 
 ### Interests from your chats (optional)
 
@@ -253,9 +268,9 @@ One sync gets the new edition, the 6 feed slots and the Shared feed. Each feed g
 
 ### Optional: send your reading statistics
 
-The curation uses what you read to pick 2 articles. It counts feed posts and paper articles, and it ignores books, so a novel (or somebody else's) doesn't change your paper.
+The curation uses what you read to pick 2 articles. It counts feed posts and shared links (paper articles only from older editions, see [above](#how-reading-and-ratings-change-the-picks)), and it ignores books, so a novel (or somebody else's) doesn't change your paper.
 
-KOReader's statistics don't say where a file came from. A title counts as a feed post only if one of your feeds or Telegram links had it. For the paper, `reading.py` recognizes the edition by its file hash and works out the article from the page number. That part is an estimate. In a test against KOReader's own layout of 3 editions, up to 2% of the pages it counted went to the wrong article at font sizes 20 to 32. At size 16 it was up to 12%. Pages near the edge between two articles count for nothing, so the minutes come out low.
+KOReader's statistics don't say where a file came from. A book without an author counts as a feed post or a shared link only if one of your feeds or Telegram links had its title, and only when no other article has the same one. For the paper, `reading.py` recognizes the edition by its file hash and estimates where each article is from its number of lines.
 
 1. Open ☰, then **Cloud storage**, then **Add new cloud storage**, then **WebDAV**. Enter `https://paper.example.com/dav` with your user name and password.
 2. Open **Tools**, then **Reading statistics**, then **Settings**, then **Cloud sync**. Select the WebDAV storage and its top folder.
@@ -263,13 +278,13 @@ KOReader's statistics don't say where a file came from. A title counts as a feed
 
 ### Optional: rate articles on the e-reader
 
-Every article, feed post and shared link ends with `[ Like ]` and `[ Dislike ]`. KOReader needs a small plugin to handle those taps. Without it, a tap shows "Invalid or external link" and nothing else happens.
+Every article, feed post and shared link ends with `[ Bad ]`, `[ Good ]` and `[ Great ]`. KOReader needs a small plugin to handle those taps. Without it, a tap shows "Invalid or external link" and nothing else happens.
 
 1. Set up the statistics sync above first. The plugin uses the same WebDAV server and login.
 2. Connect the e-reader with a USB cable and copy the folder `koreader/paperrating.koplugin` into `koreader/plugins/` on the reader.
 3. Restart KOReader.
 
-The links are in papers and posts downloaded after you update the server. Tap the same link again to undo a rating. The plugin keeps ratings on the reader and uploads them to `data/koreader/ratings.json` when there's a connection. If the server doesn't answer, the screen can freeze for a few seconds during an upload. If taps do nothing, check that **Ignore external links on tap** is off in KOReader's link settings.
+To update the plugin, copy the folder again and restart KOReader. Version 1 knows only Bad and Good, and for Great it shows an "External link" window and saves nothing. Papers and posts already on the reader keep their Like and Dislike links, which still work as Good and Bad. Tap the same link again to undo a rating. The plugin keeps ratings on the reader and uploads them to `data/koreader/ratings.json` when there's a connection. If the server doesn't answer, the screen can freeze for a few seconds during an upload. If taps do nothing, check that **Ignore external links on tap** is off in KOReader's link settings.
 
 ## Read the paper on your phone
 
@@ -279,9 +294,9 @@ Open `https://read.example.com/read/` in the phone browser. The page lists the e
 
 The reader shows a progress bar on each article and opens it again where you stopped. The editions list shows how many articles of each edition you read to the end. The browser keeps this data.
 
-Each reading session also goes to the server: when you leave an article or the app, the reader sends one request to `/read/log`. `paper-web` writes only requests to that address to `data/logs/reading.log`, with the time, the device address and the browser. `curate.sh` adds an article to MY READING when your sessions on it add up to one minute or more and you read past 10% of it. Send `/devices` to the Telegram bot to see the devices that you read on and give each one a name.
+Each reading session also goes to the server: when you leave an article or the app, the reader sends one request to `/read/log`. `paper-web` writes only requests to that address to `data/logs/reading.log`, with the time, the device address and the browser. `taste.py` works out from these sessions how much of each article you read. Send `/devices` to the Telegram bot to see the devices that you read on and give each one a name.
 
-Each article ends with **Like** and **Dislike** buttons. Tap the other button to change a rating, or the same one to undo it. Without a connection the rating waits in the browser and goes out the next time you open the reader. Ratings also go through `/read/log`, and the server counts only a POST that the browser marks as same-origin, so another website can't rate for you. Browsers send that mark only over HTTPS (or on localhost).
+Each article ends with **Bad**, **Good** and **Great** buttons. Tap another button to change a rating, or the same one to undo it. Without a connection the rating waits in the browser and goes out the next time you open the reader. Ratings also go through `/read/log`, and the server counts only a POST that the browser marks as same-origin, so another website can't rate for you. Browsers send that mark only over HTTPS (or on localhost).
 
 A banner asks you to install the reader as an app. On an iPhone, it tells you to tap **Share** and then **Add to Home Screen**, because Safari has no install prompt for websites. In Chrome and Edge, it shows an **Install** button. If you close the banner, it stays hidden for 7 days. Pages that you opened once also open without a connection.
 

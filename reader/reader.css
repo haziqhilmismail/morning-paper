@@ -204,10 +204,11 @@ a.tapped { text-decoration: underline 3px var(--accent); text-underline-offset: 
 /* Reader comments (comments.py): smaller than the article, so they do not look like part of it */
 .comment { font-size: 0.85em; line-height: 1.5; border-color: var(--line) !important; }
 
-/* Like and dislike (progress.js) */
+/* Ratings (progress.js) */
 .rate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2rem 0 1rem; font: 15px/1.4 var(--ui); color: var(--muted); }
 .rate button {
-	min-height: 44px;
+	min-height: 48px;
+	min-width: 88px;
 	padding: 0 20px;
 	border: 1px solid var(--line);
 	border-radius: 10px;

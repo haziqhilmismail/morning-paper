@@ -206,7 +206,7 @@ def sessions():
                 entry = json.loads(line)
                 req = entry["request"]
                 q = {k: v[0] for k, v in urllib.parse.parse_qs(urlparse(req["uri"]).query).items()}
-                if "r" in q:  # a like or dislike, not a session
+                if "r" in q:  # a rating, not a session
                     continue
                 out.append({"ts": entry["ts"], "ip": req.get("client_ip", ""), "ua": (req.get("headers", {}).get("User-Agent") or [""])[0],
                             "device": q.get("d", ""), "title": q.get("t", ""), "seconds": int(q.get("s", 0))})
