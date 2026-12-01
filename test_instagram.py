@@ -1,4 +1,5 @@
 """python3 test_instagram.py: the export becomes labels, and no caption, name or private label gets out. All items are made up."""
+import hashlib
 import io
 import json
 import os
@@ -8,7 +9,7 @@ import tempfile
 import time
 import zipfile
 from contextlib import redirect_stderr
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import instagram
@@ -131,9 +132,11 @@ assert err == "" and [p for p in posts if "/20/" in p.url] == [
     instagram.Post("https://i.example/20/", "liked", at, "Pasar \u2019malam\u2019 in J\u014dhor", ("caf\u00e9", "tea"), "some.owner")]
 assert [p.caption for p in posts if p.url.endswith("e/1/")] == ["Tea & tides next line"]
 assert instagram.repair("plain caf\u00e9") == "plain caf\u00e9" and instagram.repair("\u2019") == "\u2019"
-for bad in ("{secretword", '{"other": []}', "[]", '[{"secretword": 1}]'):
+for bad in ("{secretword", '{"other": []}', '[{"secretword": 1}]'):
     (folder / "liked_posts.json").write_text(bad)
     assert len(recent()[0]) == 4 and "skipped" in recent()[1], bad
+(folder / "liked_posts.json").write_text("[]")
+assert len(recent()[0]) == 4 and recent()[1] == ""
 (folder / "liked_posts.json").unlink()
 
 # What a caption sends to the label call.
@@ -230,7 +233,7 @@ for name in ("meta-1/x/liked_posts.html", "meta-2/x/liked_posts.html", "mine.zip
     (instagram.EXPORTS / name).write_text("x")
     if "2" not in name:
         os.utime(instagram.EXPORTS / name, (time.time() - 41 * 86400,) * 2)
-for code, message in (("0", ""), ("1", "instagram: no copy from Drive, CalledProcessError\n")):
+for code, message in (("0", ""), ("1", "instagram: Drive failed, CalledProcessError\n")):
     os.environ["FAKE_RC"], err = code, io.StringIO()
     with redirect_stderr(err):
         instagram.fetch()
@@ -239,6 +242,65 @@ assert "copy\nfake:\n" in (tmp / "rclone-args").read_text() and instagram.ON_DRI
 left = {str(p.relative_to(instagram.EXPORTS)) for p in instagram.exports()}
 assert "meta-2/x/liked_posts.html" in left and "mine.zip" in left and "meta-1/x/liked_posts.html" not in left
 os.environ["PATH"] = path
+del os.environ["INSTAGRAM_DRIVE"]
+
+# The deletion on Drive. Each case changes one thing of an export that may go.
+UTC = datetime(2026, 12, 3, tzinfo=timezone.utc)
+activity = "instagram-me-2026-12-01-Ab1/your_instagram_activity"
+page = (instagram.EXPORTS / "meta-2026-Dec-01" / activity / "likes/liked_posts.json")
+page.parent.mkdir(parents=True)
+page.write_text("[]")
+
+
+def entry(path, folder=False, day="2026-12-01T09:00:00.123Z", md5=hashlib.md5(b"[]").hexdigest()):
+    return {"Path": path, "Name": path.split("/")[-1], "IsDir": folder, "ModTime": day, "Hashes": {"md5": md5}}
+
+
+def purged(*changes, top=None, only=None):
+    drive = {e["Path"]: e for e in (*[entry(p, True) for p in (activity.split("/")[0], activity, f"{activity}/likes")],
+                                    entry(f"{activity}/likes/liked_posts.json"), entry(f"{activity}/likes/liked_comments.json", md5="0"))}
+    drive.update({e["Path"]: e for e in changes})
+    calls = []
+
+    def fake(command, path, *args):
+        calls.append((command, path, *args))
+        if command == "lsjson":
+            return json.dumps((top or [entry("meta-2026-Dec-01", True)]) if path == "fake:" else [*(only if only is not None else drive.values())]).encode()
+
+    instagram.rclone = fake
+    instagram.tidy("fake:", UTC)
+    return [c for c in calls if c[0] != "lsjson"]
+
+
+assert purged() == [("purge", "fake:/meta-2026-Dec-01", "--drive-use-trash=true")]
+new = "2026-12-02T09:00:00Z"
+for case in (entry(f"{activity}/messages", True), entry(f"{activity}/messages/inbox.json"), entry("notes.txt"), entry("media", True),
+             entry(f"{activity}/likes/liked_posts.json", md5="0"), entry(f"{activity}/saved/saved_posts.json"),
+             entry(f"{activity}/likes/photo.jpg"), entry(f"{activity}/likes/sub/x.json"), entry(activity, True, new),
+             entry(f"{activity}/likes/liked_comments.json", day=new), entry("facebook-me", True), {**entry("x.json"), "Hashes": {}}):
+    assert purged(case) == [], case
+assert purged(only=[]) == [] and purged(top=[entry("meta-2026-Dec-01", True, new)]) == []
+for name in ("Photos", "meta-", "meta-a/b", "meta-..", "Meta advisual", ""):
+    assert purged(top=[entry(name, True) | {"Name": name}]) == [], name
+assert purged(top=[entry("meta-2026-Dec-01", True)] * 2) == []
+page.write_text("{broken")
+assert purged(entry(f"{activity}/likes/liked_posts.json", md5=hashlib.md5(b"{broken").hexdigest())) == []
+page.unlink()
+assert purged() == []
+
+# It runs only when it is on and the copy worked.
+for on, fails, want in (("on", False, 1), ("", False, 0), ("yes", False, 0), ("on", True, 0)):
+    runs = []
+
+    def copy(*args):
+        if fails:
+            raise ValueError("secretword")
+
+    instagram.rclone, instagram.tidy = copy, lambda *a: runs.append(a)
+    os.environ.update(INSTAGRAM_DRIVE="fake:", INSTAGRAM_DRIVE_DELETE=on)
+    with redirect_stderr(io.StringIO()) as err:
+        instagram.fetch()
+    assert len(runs) == want and "secretword" not in err.getvalue()
 del os.environ["INSTAGRAM_DRIVE"]
 
 # The command prints no text of an export.
