@@ -159,9 +159,11 @@ The call that picks the articles opens web pages, so it never sees what you read
 
 When `CLAUDE_CODE_OAUTH_TOKEN` is set, Claude also runs with an empty configuration folder, since Claude Code otherwise puts your account's email in its context.
 
-### Interests from your chats (optional)
+### Interests from your chats or Instagram (optional)
 
-If you use T3 Code, the paper can get 1 or 2 extra articles on things you've been curious about in your chats. They get the section name **Interests**, they have no age limit, and they come on top of the usual 13. Claude looks for essays, reported features and explainers by a named writer, and gives none on a day when it finds nothing good. This is off until you turn it on.
+The paper can get 1 or 2 extra articles on things you've been curious about. The topics come from your T3 Code chats, or from the posts you liked and saved on Instagram, one or the other. They get the section name **Interests**, they have no age limit, and they come on top of the usual 13. Claude looks for essays, reported features and explainers by a named writer, and gives none on a day when it finds nothing good. This is off until you turn it on.
+
+#### From your chats
 
 Your chats never go to the Claude call that picks the articles. That call opens web pages, and a page could try to talk it into sending text somewhere. So the work is split in two:
 
@@ -170,7 +172,7 @@ Your chats never go to the Claude call that picks the articles. That call opens 
 
 Claude can still misjudge a topic, so look at them now and then: `cat data/interests/*.txt`. The topics do end up in web searches. To veto one, copy `interests-block.txt.example` to `interests-block.txt` and add a word from it. Any topic with that word is dropped at the next build. The check is literal, so "piano" won't stop a topic about pianists (use "pian").
 
-To turn it on, set `CHAT_INTERESTS=on` in `.env`. If the server has T3 Code too, the first build of each day makes fresh topics from its chats.
+To turn it on, set `INTERESTS=chats` in `.env`. The older `CHAT_INTERESTS=on` means the same and counts only while `INTERESTS` is empty. If the server has T3 Code too, the first build of each day makes fresh topics from its chats.
 
 Another machine can send its own topics over SSH. Only the topics cross the network, and they count for 7 days, so the machine can be off when the paper is built. On that machine, clone this repository, then run this once by hand (change `tower` and `wsl`):
 
@@ -181,6 +183,27 @@ Another machine can send its own topics over SSH. Only the topics cross the netw
 To repeat it daily, copy `interests-push.service` and `interests-push.timer` to `~/.config/systemd/user/`. The service expects the clone in `~/morning-paper` and a key that logs in without a password. Edit the two names in it, then run `systemctl --user daemon-reload && systemctl --user enable --now interests-push.timer`.
 
 T3 Code can change its database at any time. If it does, or if Claude fails, `interests.py` prints only the type of the error and keeps the older topics until they're 7 days old. After that the paper comes out without the section.
+
+#### From Instagram
+
+`instagram.py` reads Meta's "Download your information" export. Ask for only your likes and saved posts, in JSON or HTML. Then put the zips (or the unpacked folders) on the server, in a folder outside the clone, and rename each one only when the copy is complete, because an unfinished zip is skipped:
+
+```sh
+ssh tower 'mkdir -pm 700 paper-instagram'
+scp likes.zip tower:paper-instagram/likes.zip.part && ssh tower 'cd paper-instagram && mv likes.zip.part likes.zip'
+```
+
+Meta can also send the export to Google Drive, and the server then copies it before each paper. You need an [rclone](https://rclone.org/drive/) remote for that Drive. Set `INSTAGRAM_DRIVE` in `.env` to the remote, such as `paperdrive:`, and `RCLONE_CONFIG` to its config file. Only the likes and saved pages are copied, since a full export also has your messages and logins. The copies are deleted from the server after 40 days. The export itself stays on Drive unless you set `INSTAGRAM_DRIVE_DELETE=on`. Then its folder goes to Drive's trash, but only when it's a day old, the copy has the same bytes and can be read, and the folder has nothing except likes and saved items. The liked comments, saved music and saved collections in it go to the trash without a copy. A full export is never deleted. The remote needs the `drive` scope for this, which lets rclone change that whole Drive. If the copy fails, the paper uses what it already has.
+
+Set `INTERESTS=instagram` in `.env`. Exports can overlap, and the same post counts once. A save weighs as much as three likes, a post loses half its weight every 14 days, and posts older than 30 days don't count. When nothing in the folder is newer than that, the section stops until you add another export. Claude makes topics again only when the posts that count have changed.
+
+Other people wrote the captions, and a lot of what you like is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. Its topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper never downloads the videos and needs no Instagram login.
+
+Bad zips are skipped and the build log has one line for each. If you stop using chats, turn off `interests-push.timer` on your other machines too. They'd keep making topics that nobody reads.
+
+Run `python3 test_instagram.py` after you change this.
+
+#### For both
 
 The section name Interests is reserved, also when this is off. If your own topics use it, rename them.
 
@@ -366,7 +389,10 @@ To go back to an older commit, stop the timer first, or the next tick moves you 
 | `READING_SINCE` | `curate.sh` | Optional. The curation counts reading only from this date (`YYYY-MM-DD`). Use it when the reader had an earlier owner. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `curate.sh`, `interests.py` | The token for the Claude CLI. |
 | `CLAUDE_CONTAINER` | `curate.sh`, `interests.py` | The name of a running container that has the Claude CLI. If it is empty, `curate.sh` runs `claude` on the host. |
-| `CHAT_INTERESTS` | `curate.sh` | Optional. `on` adds the Interests section, with topics from your T3 Code chats. |
+| `INTERESTS` | `interests.py` | Optional. `chats` or `instagram` adds the Interests section, with topics from there. Empty or `off` turns it off. |
+| `INSTAGRAM_DRIVE`, `RCLONE_CONFIG` | `instagram.py` | Optional. The rclone remote with Meta's exports, and the rclone file that has it. |
+| `INSTAGRAM_DRIVE_DELETE` | `instagram.py` | Optional. `on` moves copied exports to the trash of Drive. |
+| `CHAT_INTERESTS` | `interests.py` | The older setting. `on` means `INTERESTS=chats`, and it counts only while `INTERESTS` is empty. |
 | `PAPER_BOT_TOKEN` | `bot.py` | The Telegram bot token. |
 | `PAPER_BOT_CHAT_ID` | `bot.py` | The only chat that the bot answers. |
 
@@ -378,7 +404,7 @@ To go back to an older commit, stop the timer first, or the next tick moves you 
 | `feeds.txt` | No, copy the `.example` | Up to 6 feeds, one `name url` line each. Line N goes to `www/feeds/N.xml`. |
 | `essays.txt` | No, copy the `.example` | RSS feeds of essay writers, one `name url` line each. Claude picks from their new posts. `run.sh` copies the example when the file is missing. |
 | `sections.txt` | No, copy the `.example` | The maximum age and the minimum length of an article for each section. `run.sh` copies the example when the file is missing. |
-| `interests-block.txt` | No, optional | Words that a topic from your chats must not contain. |
+| `interests-block.txt` | No, optional | Words that an Interests topic must not contain. |
 | `config.json` | No, copy the `.example` | Settings for the upstream build. See the [upstream README](https://github.com/jstriblet/kobo-morning-paper#readme). |
 | `Caddyfile` | No, copy the `.example` | The web server: the password hash, the WebDAV route and the static files. |
 | `koreader/feed_config.lua` | No, copy the `.example` | The News Downloader feed list for the reader. |

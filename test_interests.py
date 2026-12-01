@@ -63,14 +63,14 @@ except sqlite3.OperationalError:
 
 # Snapshots, the maximum age and the block file.
 interests.ROOT, interests.LABELS = tmp, tmp / "data" / "interests"
-assert interests.current() == []
+assert interests.current("chats") == []
 assert interests.save("wsl", "Aaa topic\nBbb topic\nhttps://evil.com") and interests.save("local", "Ccc topic\nBbb topic")
-assert interests.current() == ["Ccc topic", "Aaa topic", "Bbb topic"]
+assert interests.current("chats") == ["Ccc topic", "Aaa topic", "Bbb topic"]
 assert not interests.save("wsl", "") and not interests.save("../x", "Aaa topic")
 (tmp / "interests-block.txt").write_text("# topic\n\nbBB\n")
-assert interests.current() == ["Ccc topic", "Aaa topic"]
+assert interests.current("chats") == ["Ccc topic", "Aaa topic"]
 os.utime(interests.LABELS / "local.txt", (time.time() - 8 * 86400,) * 2)
-assert interests.current() == ["Aaa topic"]
+assert interests.current("chats") == ["Aaa topic"]
 
 # A failure prints only its type.
 home = tmp / "home"
@@ -92,9 +92,9 @@ for f in [*here.glob("*.py"), here / "curate.sh"]:
 (work / "bin/timeout").chmod(0o755)
 
 
-def curate(setting):
+def curate(setting, name=""):
     (work / "data/queue.txt").write_text("")
-    env = {**os.environ, "HOME": str(home), "PATH": f"{work}/bin:{os.environ['PATH']}", "CHAT_INTERESTS": setting, "CLAUDE_CONTAINER": ""}
+    env = {**os.environ, "HOME": str(home), "PATH": f"{work}/bin:{os.environ['PATH']}", "CHAT_INTERESTS": setting, "INTERESTS": name, "CLAUDE_CONTAINER": ""}
     run = subprocess.run(["bash", str(work / "curate.sh")], env=env, capture_output=True, text=True)
     assert run.returncode == 0 and (work / "data/queue.txt").read_text() == "https://a.com/1\n", run
     return seen.read_text()
@@ -105,6 +105,8 @@ labels.parent.mkdir()
 labels.write_text("Aaa topic\n")
 assert "INTERESTS" not in curate("") and "MY INTERESTS:\nAaa topic\n" in curate("on")
 assert "private text" not in curate("on") and "--safe-mode" in curate("on")
+assert "MY INTERESTS" not in curate("on", "chat") and "MY INTERESTS" not in curate("on", "off") and "MY INTERESTS" not in curate("on", "instagram")
+assert "MY INTERESTS:\nAaa topic\n" in curate("", "chats")
 labels.unlink()
 off = curate("")
 assert curate("on") == off
