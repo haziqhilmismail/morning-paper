@@ -190,6 +190,7 @@ def kept(labels: list[str]) -> list[str]:
 
 def refresh_instagram(now: datetime) -> bool:
     """The age of the label file counts from the last good check."""
+    instagram.fetch()
     posts, saved, stamp = instagram.recent(now), LABELS / f"{INSTAGRAM_SOURCE}.txt", LABELS / ".instagram.stamp"
     if not posts:
         saved.unlink(missing_ok=True)

@@ -6,7 +6,9 @@ Strangers wrote the captions, so they go only to a Claude call that has no tools
 """
 import os
 import re
+import subprocess
 import sys
+import time
 import zipfile
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
@@ -15,6 +17,9 @@ from typing import IO, NamedTuple
 
 EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
+KEEP_DAYS = 40  # of a copy from Drive: longer than DAYS, for an export that came late
+# An export on Drive holds all that I asked Meta for, also messages and logins. Only these pages leave it.
+ON_DRIVE = "/meta-*/instagram-*/your_instagram_activity/{likes/liked,saved/saved}_posts*.html"
 WEIGHT = {"liked": 1, "saved": 3}
 MAX_BYTES = 50_000_000  # of one page
 PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.html$")
@@ -126,6 +131,23 @@ def exports() -> list[Path]:
         return []
     files = [Path(folder, name) for folder, _, names in os.walk(EXPORTS, onerror=fail) for name in names]
     return sorted(p for p in files if p.suffix == ".zip" or PAGE.search(str(p)))
+
+
+def fetch():
+    """Copy the pages of new exports from Drive. A failure leaves what earlier runs copied."""
+    remote = os.environ.get("INSTAGRAM_DRIVE")
+    if not remote:
+        return
+    EXPORTS.mkdir(mode=0o700, exist_ok=True)
+    try:
+        # stderr could name the account.
+        subprocess.run(["timeout", "5m", "rclone", "copy", remote, str(EXPORTS), "--include", ON_DRIVE, "--max-age", f"{KEEP_DAYS}d"],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"instagram: no copy from Drive, {type(e).__name__}", file=sys.stderr)
+    for path in EXPORTS.glob("meta-*/**/*.html"):
+        if time.time() - path.stat().st_mtime > KEEP_DAYS * 86400:
+            path.unlink()
 
 
 def recent(now: datetime) -> list[Post]:

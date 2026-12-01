@@ -188,6 +188,8 @@ ssh tower 'mkdir -pm 700 paper-instagram'
 scp likes.zip tower:paper-instagram/likes.zip.part && ssh tower 'cd paper-instagram && mv likes.zip.part likes.zip'
 ```
 
+Meta can also send the export to Google Drive, and the server then copies it before each paper. You need an [rclone](https://rclone.org/drive/) remote for that Drive. Set `INSTAGRAM_DRIVE` in `.env` to the remote, such as `paperdrive:`, and `RCLONE_CONFIG` to its config file. Only the likes and saved pages are copied, since a full export also has your messages and logins. The copies are deleted from the server after 40 days. The export itself stays on Drive. If the copy fails, the paper uses what it already has.
+
 Set `INTERESTS=instagram` in `.env`. Exports can overlap, and the same post counts once. A save weighs as much as three likes, a post loses half its weight every 14 days, and posts older than 30 days don't count. When nothing in the folder is newer than that, the section stops until you add another export. Claude makes topics again only when the posts that count have changed.
 
 Other people wrote the captions, and a lot of what you like is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. Its topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper never downloads the videos and needs no Instagram login.
@@ -383,6 +385,7 @@ To go back to an older commit, stop the timer first, or the next tick moves you 
 | `CLAUDE_CODE_OAUTH_TOKEN` | `curate.sh`, `interests.py` | The token for the Claude CLI. |
 | `CLAUDE_CONTAINER` | `curate.sh`, `interests.py` | The name of a running container that has the Claude CLI. If it is empty, `curate.sh` runs `claude` on the host. |
 | `INTERESTS` | `interests.py` | Optional. `chats` or `instagram` adds the Interests section, with topics from there. Empty or `off` turns it off. |
+| `INSTAGRAM_DRIVE`, `RCLONE_CONFIG` | `instagram.py` | Optional. The rclone remote with Meta's exports, and the rclone file that has it. |
 | `CHAT_INTERESTS` | `interests.py` | The older setting. `on` means `INTERESTS=chats`, and it counts only while `INTERESTS` is empty. |
 | `PAPER_BOT_TOKEN` | `bot.py` | The Telegram bot token. |
 | `PAPER_BOT_CHAT_ID` | `bot.py` | The only chat that the bot answers. |

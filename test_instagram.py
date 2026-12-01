@@ -189,6 +189,29 @@ try:
 except PermissionError:
     os.chmod(instagram.EXPORTS, 0o700)
 
+# The copy from Drive: only the two pages, old copies go, my own zips stay, and a failure is one line.
+tools = tmp / "bin"
+tools.mkdir()
+os.environ["INSTAGRAM_DRIVE"] = "fake:"
+(tools / "timeout").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "{tmp}/rclone-args"\necho secretword >&2\nexit $FAKE_RC\n')
+(tools / "timeout").chmod(0o755)
+path, os.environ["PATH"] = os.environ["PATH"], f"{tools}:{os.environ['PATH']}"
+for name in ("meta-1/x/liked_posts.html", "meta-2/x/liked_posts.html", "mine.zip"):
+    (instagram.EXPORTS / name).parent.mkdir(parents=True, exist_ok=True)
+    (instagram.EXPORTS / name).write_text("x")
+    if "2" not in name:
+        os.utime(instagram.EXPORTS / name, (time.time() - 41 * 86400,) * 2)
+for code, message in (("0", ""), ("1", "instagram: no copy from Drive, CalledProcessError\n")):
+    os.environ["FAKE_RC"], err = code, io.StringIO()
+    with redirect_stderr(err):
+        instagram.fetch()
+    assert err.getvalue() == message
+assert "copy\nfake:\n" in (tmp / "rclone-args").read_text() and instagram.ON_DRIVE in (tmp / "rclone-args").read_text()
+left = {str(p.relative_to(instagram.EXPORTS)) for p in instagram.exports()}
+assert "meta-2/x/liked_posts.html" in left and "mine.zip" in left and "meta-1/x/liked_posts.html" not in left
+os.environ["PATH"] = path
+del os.environ["INSTAGRAM_DRIVE"]
+
 # The command prints no text of an export.
 home = tmp / "home"
 (home / "paper-instagram").mkdir(parents=True)
