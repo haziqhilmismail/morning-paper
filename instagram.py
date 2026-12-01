@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The posts that I liked or saved, from Instagram's "Download your information" export (HTML or JSON).
+"""The posts that I liked or saved, from Instagram's "Download your information" export (HTML or JSON), or shared (shares.py).
 
 The exports stay in ~/paper-instagram, zipped or not: run.sh mounts data/ into the container that fetches web pages.
 Strangers wrote the captions, so they go only to a Claude call that has no tools (interests.py).
@@ -17,10 +17,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import IO, NamedTuple
 
+import shares
+
 EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
 KEEP_DAYS = 40  # longer than DAYS, for an export that came late
-WEIGHT = {"liked": 1, "saved": 3}
+WEIGHT = {"liked": 1, "saved": 3, "shared": 6}
 MAX_BYTES = 50_000_000  # of one page
 PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.(html|json)$")
 
@@ -239,8 +241,9 @@ def fetch():
 
 
 def recent(now: datetime) -> list[Post]:
-    """Strongest first, each URL once. Raises when it has no posts because of an unreadable export."""
-    found, errors = [], []
+    """Strongest first, each post once. Raises when it has no posts because of an unreadable export."""
+    found = [Post(s["url"], "shared", s["date"], s["caption"], tuple(s["hashtags"]), s["owner"]) for s in shares.read()]
+    errors = []
     for path in exports():
         try:
             found += read(path)
@@ -251,9 +254,10 @@ def recent(now: datetime) -> list[Post]:
     # A date in the future comes from a wrong clock: the zone of the export can be up to a day away.
     for p in found:
         if now - timedelta(days=DAYS) <= p.date <= now + timedelta(days=2):
-            best, other = sorted((p, posts.get(p.url, p)), key=lambda x: x.score(now), reverse=True)
-            posts[p.url] = best._replace(caption=best.caption or other.caption, hashtags=best.hashtags or other.hashtags,
-                                         owner=best.owner or other.owner)
+            key = shares.canonical(p.url) or p.url
+            best, other = sorted((p, posts.get(key, p)), key=lambda x: x.score(now), reverse=True)
+            posts[key] = best._replace(caption=best.caption or other.caption, hashtags=best.hashtags or other.hashtags,
+                                       owner=best.owner or other.owner)
     if errors and not posts:
         raise errors[0]
     return sorted(posts.values(), key=lambda p: p.score(now), reverse=True)

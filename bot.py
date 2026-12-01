@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Telegram bot: links sent from my own chat go into the Shared feed. /now rebuilds the paper.
 
+Instagram and TikTok posts are only a signal for the Interests section (shares.py): they go to no feed and no log. A profile or
+another page of these sites is a link like any other.
+
 Appends "YYYY-MM-DD<TAB>url<TAB>title" to data/shared.tsv and writes the newest links to
 www/feeds/shared.xml with each article's text. The server fetches the articles, so the
 e-reader contacts only this server: some sites block KOReader, and News Downloader would
@@ -22,6 +25,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import ratings
+import shares
 from fetch import NO_COMMENTS
 from footer import footer
 
@@ -190,7 +194,8 @@ def write_feed():
 KEYBOARD = {"keyboard": [[{"text": "📋 Feed"}, {"text": "🗄 Archive"}], [{"text": "🗞 Rebuild paper"}]],
             "resize_keyboard": True, "is_persistent": True}
 HELP = ("Send me an article link. I add it to the Shared feed, and News Downloader gets it at the next sync.\n"
-        f"The feed keeps the {KEEP} newest links. Older links move to the archive. Links already on the e-reader stay there.")
+        f"The feed keeps the {KEEP} newest links. Older links move to the archive. Links already on the e-reader stay there.\n"
+        "Instagram and TikTok posts go to your interests, not to the feed.")
 
 
 DEVICES = HERE / "data" / "devices.tsv"
@@ -263,9 +268,19 @@ def handle(msg):
     urls = links(msg)
     if not urls:
         return {"text": HELP, "reply_markup": KEYBOARD}
+    posts = list(dict.fromkeys(filter(None, map(shares.canonical, urls))))
+    try:
+        for post in posts:
+            shares.add(post)
+        added = f"\nAdded {len(posts)} post{'s' * (len(posts) > 1)} to your interests." if posts else ""
+    except OSError as e:
+        added = f"\nError: {e}"
+    urls = [u for u in urls if not shares.canonical(u)]
+    if not urls:
+        return {"text": added.strip()}
     new = [[date.today().isoformat(), u, fetch(u).replace("\t", " ")] for u in urls]
     old = add(new)
-    note = "".join(f"\nMoved the oldest link to the archive: {name(r)}" for r in old)
+    note = added + "".join(f"\nMoved the oldest link to the archive: {name(r)}" for r in old)
     reply = view()
     reply["text"] = html.escape("Added: " + ", ".join(name(r) for r in new) + note) + "\n\n" + reply["text"]
     return reply

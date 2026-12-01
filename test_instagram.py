@@ -15,10 +15,11 @@ from unittest import mock
 
 import instagram
 import interests
+import shares
 
 NOW = datetime(2026, 12, 1, 12)
 tmp = Path(tempfile.mkdtemp())
-instagram.EXPORTS = tmp / "exports"
+instagram.EXPORTS, shares.FOLDER = tmp / "exports", tmp / "shares"
 interests.ROOT, interests.LABELS = tmp, tmp / "data" / "interests"
 
 
