@@ -162,7 +162,7 @@ for later, want in ((1, 1.5), (3, 3)):
     root = site({"Most": pages(*range(1, 11))})
     db = sqlite3.connect(root / "data/koreader/statistics.sqlite3")
     db.execute("UPDATE page_stat_data SET start_time = start_time - ?", (30 * 86400 - 60,))
-    db.executemany("INSERT INTO page_stat_data VALUES (0, ?, ?, 30, 10)", [(p, NOW - 1) for p in range(1, later + 1)])
+    db.executemany("INSERT INTO page_stat_data VALUES (0, ?, ?, 30, 10)", [(p, NOW - p) for p in range(1, later + 1)])
     db.commit()
     db.close()
     assert round(scores(root)[0]["score"], 2) == want
