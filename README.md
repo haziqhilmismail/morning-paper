@@ -161,7 +161,7 @@ When `CLAUDE_CODE_OAUTH_TOKEN` is set, Claude also runs with an empty configurat
 
 ### Interests from your chats or Instagram (optional)
 
-The paper can get 1 or 2 extra articles on things you've been curious about. The topics come from your T3 Code chats, or from the posts you liked and saved on Instagram, one or the other. They get the section name **Interests**, they have no age limit, and they come on top of the usual 13. Claude looks for essays, reported features and explainers by a named writer, and gives none on a day when it finds nothing good. This is off until you turn it on.
+The paper can get 1 or 2 extra articles on things you've been curious about. The topics come from your T3 Code chats, or from the posts you saved on Instagram or shared with the bot, one or the other. They get the section name **Interests**, they have no age limit, and they come on top of the usual 13. Claude looks for essays, reported features and explainers by a named writer, and gives none on a day when it finds nothing good. This is off until you turn it on.
 
 #### From your chats
 
@@ -186,18 +186,18 @@ T3 Code can change its database at any time. If it does, or if Claude fails, `in
 
 #### From Instagram
 
-`instagram.py` reads Meta's "Download your information" export. Ask for only your likes and saved posts, in JSON or HTML. Then put the zips (or the unpacked folders) on the server, in a folder outside the clone, and rename each one only when the copy is complete, because an unfinished zip is skipped:
+`instagram.py` reads Meta's "Download your information" export. Ask for only your saved posts, in JSON or HTML. Meta's option for them can add other saved items, and likes are fine too, because the paper ignores both. Then put the zips (or the unpacked folders) on the server, in a folder outside the clone, and rename each one only when the copy is complete, because an unfinished zip is skipped:
 
 ```sh
 ssh tower 'mkdir -pm 700 paper-instagram'
-scp likes.zip tower:paper-instagram/likes.zip.part && ssh tower 'cd paper-instagram && mv likes.zip.part likes.zip'
+scp saves.zip tower:paper-instagram/saves.zip.part && ssh tower 'cd paper-instagram && mv saves.zip.part saves.zip'
 ```
 
-Meta can also send the export to Google Drive, and the server then copies it before each paper. You need an [rclone](https://rclone.org/drive/) remote for that Drive. Set `INSTAGRAM_DRIVE` in `.env` to the remote, such as `paperdrive:`, and `RCLONE_CONFIG` to its config file. Only the likes and saved pages are copied, since a full export also has your messages and logins. The copies are deleted from the server after 40 days. The export itself stays on Drive unless you set `INSTAGRAM_DRIVE_DELETE=on`. Then its folder goes to Drive's trash, but only when it's a day old, the copy has the same bytes and can be read, and the folder has nothing except likes and saved items. The liked comments, saved music and saved collections in it go to the trash without a copy. A full export is never deleted. The remote needs the `drive` scope for this, which lets rclone change that whole Drive. If the copy fails, the paper uses what it already has.
+Meta can also send the export to Google Drive, and the server then copies it before each paper. You need an [rclone](https://rclone.org/drive/) remote for that Drive. Set `INSTAGRAM_DRIVE` in `.env` to the remote, such as `paperdrive:`, and `RCLONE_CONFIG` to its config file. Only the pages with saved posts are copied, since a full export also has your likes, messages and logins. The copies are deleted from the server after 40 days. The export itself stays on Drive unless you set `INSTAGRAM_DRIVE_DELETE=on`. Then its folder goes to Drive's trash, but only when it's a day old, the copy has the same bytes and can be read, and the folder has nothing except saved items and likes. The likes, saved music and saved collections in it go to the trash without a copy. A full export is never deleted, and neither is one without a saved posts page. The remote needs the `drive` scope for this, which lets rclone change that whole Drive. If the copy fails, the paper uses what it already has.
 
-Set `INTERESTS=instagram` in `.env`. Exports can overlap, and the same post counts once. A save weighs as much as three likes, a post loses half its weight every 14 days, and posts older than 30 days don't count. When nothing in the folder is newer than that, the section stops until you add another export. Claude makes topics again only when the posts that count have changed.
+Set `INTERESTS=instagram` in `.env`. Exports can overlap, and the same post counts once. A post loses half its weight every 14 days, and posts older than 30 days don't count. When nothing in the folder is newer than that, the section stops until you add another export. Claude makes topics again only when the posts that count have changed.
 
-Other people wrote the captions, and a lot of what you like is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. Its topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper never downloads the videos and needs no Instagram login.
+Other people wrote the captions, and a lot of what you save is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. It's told to keep topics broad when there are few posts, and the code never takes more topics than there are posts. The topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper never downloads the videos and needs no Instagram login.
 
 Bad zips are skipped and the build log has one line for each. If you stop using chats, turn off `interests-push.timer` on your other machines too. They'd keep making topics that nobody reads.
 

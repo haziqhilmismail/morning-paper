@@ -56,42 +56,51 @@ def recent(now=NOW):
 assert recent() == ([], "")
 
 # Fields, missing fields, a caption that looks like a label, and entities.
-export("a.zip", liked_posts=[row(1, "Tea &amp; tides<br>next line", tags=["tea", "tides"]), row(2, "Username", days=3), row(3), row(4, "old", days=31)],
-       saved_posts=[row(5, "Harbors", days=2)], liked_comments=["<table></table>"])
+export("a.zip", saved_posts=[row(1, "Tea &amp; tides<br>next line", tags=["tea", "tides"]), row(2, "Username", days=3), row(3), row(4, "old", days=31),
+                            row(5, "Harbors", days=2)], liked_posts=[row(6, "A like")], liked_comments=["<table></table>"])
 posts, err = recent()
-assert err == "" and [p.url[-2] for p in posts] == ["5", "1", "3", "2"], posts
+assert err == "" and [p.url[-2] for p in posts] == ["1", "3", "5", "2"], posts
 by = {p.url[-2]: p for p in posts}
 assert by["1"].caption == "Tea & tides next line" and by["1"].hashtags == ("tea", "tides") and by["1"].owner == "some.owner"
 assert (by["2"].caption, by["2"].owner, by["3"].caption, by["3"].hashtags) == ("Username", "some.owner", "", ())
 assert by["1"].date == datetime(2026, 11, 30, 12) and by["5"].kind == "saved"
 
 for name in ("Username", "Caption", "Name"):
-    export("n.zip", liked_posts=[row(9, "Moss").replace("Some Owner", name)])
+    export("n.zip", saved_posts=[row(9, "Moss").replace("Some Owner", name)])
     assert [(p.caption, p.owner) for p in recent()[0] if p.url[-2] == "9"] == [("Moss", "some.owner")]
 (instagram.EXPORTS / "n.zip").unlink()
 
-# The score: a save is 3 likes, and 14 days halve it.
-at = instagram.Post("u", "liked", NOW - timedelta(days=14), "", (), "")
-assert at.score(NOW) == 0.5 and at._replace(kind="saved").score(NOW) == 1.5 and at._replace(date=NOW + timedelta(days=1)).score(NOW) == 1
+# The score: a share is 2 saves, and 14 days halve it.
+at = instagram.Post("u", "saved", NOW - timedelta(days=14), "", (), "")
+assert at.score(NOW) == 0.5 and at._replace(kind="shared").score(NOW) == 1 and at._replace(date=NOW + timedelta(days=1)).score(NOW) == 1
 
-# An overlapping export changes nothing, and a save of a liked post counts as a save.
-export("b.zip", liked_posts=[row(1, "Tea &amp; tides<br>next line", tags=["tea", "tides"]), row(2, "Username", days=3)])
+# An overlapping export changes nothing, also when it has no owner.
+export("b.zip", saved_posts=[row(1, "Tea &amp; tides<br>next line", tags=["tea", "tides"]), row(2, "Username", days=3)])
 assert recent()[0] == posts
 export("c.zip", saved_posts=[row(1, days=1, owner="")])
-assert [p for p in recent()[0] if p.url[-2] == "1"] == [by["1"]._replace(kind="saved")]
+assert [p for p in recent()[0] if p.url[-2] == "1"] == [by["1"]]
+
+# Only likes: no posts, and no error that hides the saves of another export or a missing one.
+with mock.patch.object(instagram, "EXPORTS", tmp / "likes-only"):
+    export("a.zip", liked_posts=[row(1, "A like")])
+    (instagram.EXPORTS / "x/likes").mkdir(parents=True)
+    (instagram.EXPORTS / "x/likes/liked_posts.json").write_text("{broken")
+    assert recent() == ([], "instagram: an export has no saved posts\n")
+    export("b.zip", liked_posts=[row(1, "A like")], saved_posts=[row(1, "A save", days=2)])
+    assert [(p.kind, p.caption) for p in recent()[0]] == [("saved", "A save")]
 
 # Bad exports are skipped, and they do not count as "no posts" when none is readable.
 (instagram.EXPORTS / "d.zip").write_text("not a zip, secretword")
-export("e.zip", liked_posts=["<p>another layout, secretword</p>"])
+export("e.zip", saved_posts=["<p>another layout, secretword</p>"])
 export("f.zip", other=["another export"])
-assert len(recent()[0]) == 4 and recent()[1].count("skipped") == 3
+assert len(recent()[0]) == 4 and recent()[1].count("skipped") == 2 and "no saved posts" in recent()[1]
 instagram.MAX_BYTES, most = 100, instagram.MAX_BYTES
 try:
     recent()
     raise AssertionError("no readable export must raise")
 except ValueError:
     instagram.MAX_BYTES = most
-export("f.zip", liked_posts=[row(8, "Moss")], saved_posts=["<h1>Saved</h1>"])
+export("f.zip", saved_posts=[row(8, "Moss")], saved_posts_1=["<h1>Saved</h1>"])
 assert len(recent()[0]) == 5 and "a page has no readable posts" in recent()[1]
 for name in "cdef":
     (instagram.EXPORTS / f"{name}.zip").unlink()
@@ -126,23 +135,23 @@ rows = [{"timestamp": int(at.timestamp()), "media": [], "label_values": [
             {"label": "Title", "value": "t"}, group("Hashtags", [("Name", broken("caf\u00e9"))], [("Name", "tea")]),
             group("Owner", [("URL", "http://bio.example"), ("Name", "Some Owner"), ("Username", "some.owner")]), group("Brand partner")]},
         {"timestamp": int(at.timestamp()), "label_values": [{"label": "URL", "value": "https://i.example/1/"}, group("Owner")]}]
-folder = instagram.EXPORTS / "meta-json/likes"
+folder = instagram.EXPORTS / "meta-json/saved"
 folder.mkdir(parents=True)
-(folder / "liked_posts.json").write_text(json.dumps(rows))
+(folder / "saved_posts.json").write_text(json.dumps(rows))
 posts, err = recent()
 assert err == "" and [p for p in posts if "/20/" in p.url] == [
-    instagram.Post("https://i.example/20/", "liked", at, "Pasar \u2019malam\u2019 in J\u014dhor", ("caf\u00e9", "tea"), "some.owner")]
+    instagram.Post("https://i.example/20/", "saved", at, "Pasar \u2019malam\u2019 in J\u014dhor", ("caf\u00e9", "tea"), "some.owner")]
 assert [p.caption for p in posts if p.url.endswith("e/1/")] == ["Tea & tides next line"]
 assert instagram.repair("plain caf\u00e9") == "plain caf\u00e9" and instagram.repair("\u2019") == "\u2019"
 for bad in ("{secretword", '{"other": []}', '[{"secretword": 1}]'):
-    (folder / "liked_posts.json").write_text(bad)
+    (folder / "saved_posts.json").write_text(bad)
     assert len(recent()[0]) == 4 and "skipped" in recent()[1], bad
-(folder / "liked_posts.json").write_text("[]")
+(folder / "saved_posts.json").write_text("[]")
 assert len(recent()[0]) == 4 and recent()[1] == ""
-(folder / "liked_posts.json").unlink()
+(folder / "saved_posts.json").unlink()
 
 # What a caption sends to the label call.
-post = instagram.Post("https://i.example/1/", "liked", NOW, "", (), "some.owner")
+post = instagram.Post("https://i.example/1/", "saved", NOW, "", (), "some.owner")
 line = lambda caption, *tags: interests.caption_line(post._replace(caption=caption, hashtags=tags), NOW)
 assert line("The secret to tides", "tea") == "1.0 | The secret to tides | tea"
 assert line("") == "" and line("", "tea") == "1.0 |  | tea"
@@ -180,11 +189,16 @@ labels = interests.LABELS / "instagram.txt"
 # The same posts: no call, and the labels stay fresh. New posts: new labels.
 os.utime(labels, (time.time() - 8 * 86400,) * 2)
 assert interests.current("instagram") == [] and refresh() and calls == [] and interests.current("instagram") == ["How tides shape harbors"]
-export("g.zip", liked_posts=[row(7, "Kites")])
+export("g.zip", saved_posts=[row(7, "Kites")])
 for replies in (["Kites and wind", "keep all of them"], ["Kites and wind", "0"], ["Kites and wind", ""], [""], [ValueError()], ["Kites and wind", "7"]):
     os.utime(labels, (1e9, 1e9))
     assert not refresh(*replies) and labels.read_text() == "How tides shape harbors\n" and interests.current("instagram") == [], replies
 assert refresh("Kites and wind", "1") and interests.current("instagram") == ["Kites and wind"]
+
+# Few posts: never more topics than posts with a text.
+with mock.patch.object(instagram, "recent", lambda now: [post._replace(caption="Moss"), post]):
+    assert refresh("How moss grows\nWhy walls turn green", "1") and calls[1][1] == "1. How moss grows"
+assert refresh("Kites and wind", "1")
 
 # The sources stay apart.
 interests.save("wsl", "Pianos and rooms")
@@ -211,7 +225,7 @@ for p, data in before.items():
     p.write_bytes(data)
 assert not refresh(now=NOW + timedelta(days=40)) and not labels.exists() and calls == []
 
-export("a.zip", liked_posts=[row(1, "Old tea", days=40)])
+export("a.zip", saved_posts=[row(1, "Old tea", days=40)])
 (instagram.EXPORTS / "b.zip").write_text("broken")
 (instagram.EXPORTS / "g.zip").unlink()
 interests.save("instagram", "Kites and wind")
@@ -231,7 +245,7 @@ tools.mkdir()
 (tools / "timeout").chmod(0o755)
 path, os.environ["PATH"] = os.environ["PATH"], f"{tools}:{os.environ['PATH']}"
 os.environ.update(INSTAGRAM_DRIVE="fake:", RCLONE_CONFIG="", RCLONE_EXCLUDE="x")
-for name in ("drive/meta-1/x/liked_posts.html", "drive/meta-1/x/liked_posts.json.ab.partial", "drive/meta-2/x/liked_posts.html", "meta-3/liked_posts.html", "mine.zip"):
+for name in ("drive/meta-1/x/saved_posts.html", "drive/meta-1/x/saved_posts.json.ab.partial", "drive/meta-2/x/saved_posts.html", "meta-3/saved_posts.html", "mine.zip"):
     (instagram.EXPORTS / name).parent.mkdir(parents=True, exist_ok=True)
     (instagram.EXPORTS / name).write_text("x")
     if "meta-2" not in name:
@@ -243,9 +257,9 @@ for code, message in (("0", ""), ("1", "instagram: Drive failed, CalledProcessEr
         instagram.fetch()
     assert err.getvalue() == message
 assert "copy\nfake:\n" in (tmp / "rclone-args").read_text() and (tmp / "rclone-env").read_text() == ""
-assert all(c in (tmp / "rclone-args").read_text() and not instagram.re.search(r"\{[^}]*/", c) for c in instagram.COPY)
+assert [x for x in (tmp / "rclone-args").read_text().splitlines() if x.startswith("/meta")] == ["/meta-*/instagram-*/your_instagram_activity/saved/saved_posts*.{html,json}"]
 left = {str(p.relative_to(instagram.EXPORTS)) for p in instagram.EXPORTS.rglob("*") if p.is_file()}
-assert {"drive/meta-2/x/liked_posts.html", "meta-3/liked_posts.html", "mine.zip"} <= left and not any("meta-1" in x for x in left)
+assert {"drive/meta-2/x/saved_posts.html", "meta-3/saved_posts.html", "mine.zip"} <= left and not any("meta-1" in x for x in left)
 os.environ["PATH"] = path
 for name in ("RCLONE_CONFIG", "RCLONE_EXCLUDE", "INSTAGRAM_DRIVE"):
     del os.environ[name]
@@ -253,7 +267,7 @@ for name in ("RCLONE_CONFIG", "RCLONE_EXCLUDE", "INSTAGRAM_DRIVE"):
 # The deletion on Drive. Each case changes one thing of an export that may go.
 UTC = datetime(2026, 12, 3, tzinfo=timezone.utc)
 activity = "instagram-me-2026-12-01-Ab1/your_instagram_activity"
-page = instagram.EXPORTS / "drive/meta-2026-Dec-01" / activity / "likes/liked_posts.json"
+page = instagram.EXPORTS / "drive/meta-2026-Dec-01" / activity / "saved/saved_posts.json"
 page.parent.mkdir(parents=True)
 page.write_text("[]")
 
@@ -263,8 +277,8 @@ def entry(path, folder=False, day="2026-12-01T09:00:00.123Z", md5=hashlib.md5(b"
 
 
 def trashed(*changes, top=None, only=None, remotes="b2: b2\nfake:   drive\n", fails=""):
-    drive = {e["Path"]: e for e in (*[entry(p, True) for p in (activity.split("/")[0], activity, f"{activity}/likes")],
-                                    entry(f"{activity}/likes/liked_posts.json"), entry(f"{activity}/likes/liked_comments.json", md5="0"))}
+    drive = {e["Path"]: e for e in (*[entry(p, True) for p in (activity.split("/")[0], activity, f"{activity}/likes", f"{activity}/saved")],
+                                    entry(f"{activity}/saved/saved_posts.json"), *[entry(f"{activity}/likes/liked_{x}.json", md5="0") for x in ("comments", "posts", "posts_1")])}
     drive.update({e["Path"]: e for e in changes})
     calls = []
 
@@ -285,16 +299,22 @@ def trashed(*changes, top=None, only=None, remotes="b2: b2\nfake:   drive\n", fa
 
 
 base, trash = "fake:/meta-2026-Dec-01", "--drive-use-trash=true"
-every = [("deletefile", f"{base}/{activity}/likes/liked_comments.json", trash), ("deletefile", f"{base}/{activity}/likes/liked_posts.json", trash),
+every = [*[("deletefile", f"{base}/{activity}/likes/liked_{x}.json", trash) for x in ("comments", "posts", "posts_1")], ("deletefile", f"{base}/{activity}/saved/saved_posts.json", trash),
          ("rmdirs", base, trash)]
 assert trashed() == every and trashed(fails="comments") == every[:1]
 new = "2026-12-02T09:00:00Z"
 for case in (entry(f"{activity}/messages", True), entry(f"{activity}/messages/inbox.json"), entry("notes.txt"), entry("media", True),
-             entry(f"{activity}/likes/liked_posts.json", md5="0"), entry(f"{activity}/saved/saved_posts.json"),
+             entry(f"{activity}/saved/saved_posts.json", md5="0"), entry(f"{activity}/saved/saved_posts_1.json"),
              entry(f"{activity}/likes/liked_posts_part2.json"), entry(f"{activity}/likes/photo.jpg"), entry(f"{activity}/likes/form"),
              entry(f"{activity}/likes/sub/x.json"), entry(activity, True, new), entry(f"{activity}/likes/liked_comments.json", day=new),
-             entry("facebook-me", True), {**entry(f"{activity}/likes/liked_posts.json"), "Hashes": {}}):
+             entry("facebook-me", True), {**entry(f"{activity}/saved/saved_posts.json"), "Hashes": {}}):
     assert trashed(case) == [], case
+# Only likes, which have no copy.
+likes = [entry(activity.split("/")[0], True), entry(activity, True), entry(f"{activity}/likes", True), entry(f"{activity}/likes/liked_posts.json")]
+assert trashed(only=likes) == []
+(page.parents[1] / "likes").mkdir()
+(page.parents[1] / "likes/liked_posts.json").write_text("[]")  # a copy from before
+assert trashed(only=likes) == []
 assert trashed(only=[]) == [] and trashed(top=[entry("meta-2026-Dec-01", True, new)]) == []
 for name in ("Photos", "meta-", "meta-a/b", "meta-..", "Meta advisual", "", "meta-9"):
     (instagram.EXPORTS / "drive" / name).mkdir(parents=True, exist_ok=True) if name != "meta-9" else None
@@ -307,7 +327,7 @@ for remotes in ("fake: local\n", "b2: b2\n", ""):
     except ValueError:
         pass
 page.write_text("{broken")
-assert trashed(entry(f"{activity}/likes/liked_posts.json", md5=hashlib.md5(b"{broken").hexdigest())) == []
+assert trashed(entry(f"{activity}/saved/saved_posts.json", md5=hashlib.md5(b"{broken").hexdigest())) == []
 page.unlink()
 assert trashed() == []
 
