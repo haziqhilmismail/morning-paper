@@ -186,7 +186,7 @@ T3 Code can change its database at any time. If it does, or if Claude fails, `in
 
 #### From Instagram
 
-`instagram.py` reads Meta's "Download your information" export. Ask for only your saved posts, in JSON or HTML. Meta's option for them can add other saved items, and likes are fine too, because the paper ignores both. Then put the zips (or the unpacked folders) on the server, in a folder outside the clone, and rename each one only when the copy is complete, because an unfinished zip is skipped:
+`instagram.py` reads Meta's "Download your information" export. Ask for only your saved posts, in JSON or HTML. Pick JSON if you can, because an HTML page without saves looks like a broken one. Likes can be in the export too, but the paper doesn't read them. Then put the zips (or the unpacked folders) on the server, in a folder outside the clone, and rename each one only when the copy is complete, because an unfinished zip is skipped:
 
 ```sh
 ssh tower 'mkdir -pm 700 paper-instagram'
@@ -197,7 +197,7 @@ Meta can also send the export to Google Drive, and the server then copies it bef
 
 Set `INTERESTS=instagram` in `.env`. Exports can overlap, and the same post counts once. A post loses half its weight every 14 days, and posts older than 30 days don't count. When nothing in the folder is newer than that, the section stops until you add another export. Claude makes topics again only when the posts that count have changed.
 
-Other people wrote the captions, and a lot of what you save is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. It's told to keep topics broad when there are few posts, and the code never takes more topics than there are posts. The topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper never downloads the videos and needs no Instagram login.
+Other people wrote the captions, and a lot of what you save is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. It's told to keep topics broad when there are few posts, and the code never takes more topics than there are posts. The topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone, point to a single post or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper never downloads the videos and needs no Instagram login.
 
 Bad zips are skipped and the build log has one line for each. If you stop using chats, turn off `interests-push.timer` on your other machines too. They'd keep making topics that nobody reads.
 

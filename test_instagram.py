@@ -72,7 +72,7 @@ for name in ("Username", "Caption", "Name"):
 
 # The score: a share is 2 saves, and 14 days halve it.
 at = instagram.Post("u", "saved", NOW - timedelta(days=14), "", (), "")
-assert at.score(NOW) == 0.5 and at._replace(kind="shared").score(NOW) == 1 and at._replace(date=NOW + timedelta(days=1)).score(NOW) == 1
+assert at.score(NOW) == 1.5 and at._replace(kind="shared").score(NOW) == 3 and at._replace(date=NOW + timedelta(days=1)).score(NOW) == 3
 
 # An overlapping export changes nothing, also when it has no owner.
 export("b.zip", saved_posts=[row(1, "Tea &amp; tides<br>next line", tags=["tea", "tides"]), row(2, "Username", days=3)])
@@ -100,9 +100,10 @@ try:
     raise AssertionError("no readable export must raise")
 except ValueError:
     instagram.MAX_BYTES = most
-export("f.zip", saved_posts=[row(8, "Moss")], saved_posts_1=["<h1>Saved</h1>"])
+(instagram.EXPORTS / "e.zip").unlink()
+export("f.zip", saved_posts=["<h1>Saved</h1>"], saved_posts_1=[row(8, "Moss")])
 assert len(recent()[0]) == 5 and "a page has no readable posts" in recent()[1]
-for name in "cdef":
+for name in "cdf":
     (instagram.EXPORTS / f"{name}.zip").unlink()
 
 # An unpacked export, as Google Drive keeps it, counts the same as its zip.
@@ -143,7 +144,7 @@ assert err == "" and [p for p in posts if "/20/" in p.url] == [
     instagram.Post("https://i.example/20/", "saved", at, "Pasar \u2019malam\u2019 in J\u014dhor", ("caf\u00e9", "tea"), "some.owner")]
 assert [p.caption for p in posts if p.url.endswith("e/1/")] == ["Tea & tides next line"]
 assert instagram.repair("plain caf\u00e9") == "plain caf\u00e9" and instagram.repair("\u2019") == "\u2019"
-for bad in ("{secretword", '{"other": []}', '[{"secretword": 1}]'):
+for bad in ("{secretword", '{"other": []}', '[{"secretword": 1}]', "{}", '""'):
     (folder / "saved_posts.json").write_text(bad)
     assert len(recent()[0]) == 4 and "skipped" in recent()[1], bad
 (folder / "saved_posts.json").write_text("[]")
@@ -153,8 +154,8 @@ assert len(recent()[0]) == 4 and recent()[1] == ""
 # What a caption sends to the label call.
 post = instagram.Post("https://i.example/1/", "saved", NOW, "", (), "some.owner")
 line = lambda caption, *tags: interests.caption_line(post._replace(caption=caption, hashtags=tags), NOW)
-assert line("The secret to tides", "tea") == "1.0 | The secret to tides | tea"
-assert line("") == "" and line("", "tea") == "1.0 |  | tea"
+assert line("The secret to tides", "tea") == "3.0 | The secret to tides | tea"
+assert line("") == line("🔥") == line("012-345 6789") == "" and line("", "tea") == "3.0 |  | tea"
 for text in ("with @a.friend_1 here", "with ＠a.friend_1 here", "with @ a.friend_1", "with @\u200ba.friend_1", "a.friend_1\u200b@b.co", "by SOME.owner", "https://x.example/a.friend_1", "mail a.friend_1@b.co"):
     assert "friend" not in line(text) and "owner" not in line(text).lower(), line(text)
 assert "012" not in line("call 012-345 6789", "0123456789") and line("a | b").count("|") == 2 and len(line("word " * 900)) < 320
@@ -196,7 +197,7 @@ for replies in (["Kites and wind", "keep all of them"], ["Kites and wind", "0"],
 assert refresh("Kites and wind", "1") and interests.current("instagram") == ["Kites and wind"]
 
 # Few posts: never more topics than posts with a text.
-with mock.patch.object(instagram, "recent", lambda now: [post._replace(caption="Moss"), post]):
+with mock.patch.object(instagram, "recent", lambda now: [post._replace(caption="Moss"), post, post._replace(caption="🔥")]):
     assert refresh("How moss grows\nWhy walls turn green", "1") and calls[1][1] == "1. How moss grows"
 assert refresh("Kites and wind", "1")
 
@@ -257,7 +258,8 @@ for code, message in (("0", ""), ("1", "instagram: Drive failed, CalledProcessEr
         instagram.fetch()
     assert err.getvalue() == message
 assert "copy\nfake:\n" in (tmp / "rclone-args").read_text() and (tmp / "rclone-env").read_text() == ""
-assert [x for x in (tmp / "rclone-args").read_text().splitlines() if x.startswith("/meta")] == ["/meta-*/instagram-*/your_instagram_activity/saved/saved_posts*.{html,json}"]
+assert [x for x in (tmp / "rclone-args").read_text().splitlines() if x.startswith("/meta")] == [instagram.COPY]
+assert "lik" not in instagram.COPY and not instagram.re.search(r"\{[^}]*/", instagram.COPY)
 left = {str(p.relative_to(instagram.EXPORTS)) for p in instagram.EXPORTS.rglob("*") if p.is_file()}
 assert {"drive/meta-2/x/saved_posts.html", "meta-3/saved_posts.html", "mine.zip"} <= left and not any("meta-1" in x for x in left)
 os.environ["PATH"] = path
@@ -301,11 +303,11 @@ def trashed(*changes, top=None, only=None, remotes="b2: b2\nfake:   drive\n", fa
 base, trash = "fake:/meta-2026-Dec-01", "--drive-use-trash=true"
 every = [*[("deletefile", f"{base}/{activity}/likes/liked_{x}.json", trash) for x in ("comments", "posts", "posts_1")], ("deletefile", f"{base}/{activity}/saved/saved_posts.json", trash),
          ("rmdirs", base, trash)]
-assert trashed() == every and trashed(fails="comments") == every[:1]
+assert trashed() == every and len(trashed(entry(f"{activity}/saved/saved_music.json"))) == len(every) + 1 and trashed(fails="comments") == every[:1]
 new = "2026-12-02T09:00:00Z"
 for case in (entry(f"{activity}/messages", True), entry(f"{activity}/messages/inbox.json"), entry("notes.txt"), entry("media", True),
              entry(f"{activity}/saved/saved_posts.json", md5="0"), entry(f"{activity}/saved/saved_posts_1.json"),
-             entry(f"{activity}/likes/liked_posts_part2.json"), entry(f"{activity}/likes/photo.jpg"), entry(f"{activity}/likes/form"),
+             entry(f"{activity}/likes/liked_posts_part2.json"), entry(f"{activity}/saved/saved_other.json"), entry(f"{activity}/likes/photo.jpg"), entry(f"{activity}/likes/form"),
              entry(f"{activity}/likes/sub/x.json"), entry(activity, True, new), entry(f"{activity}/likes/liked_comments.json", day=new),
              entry("facebook-me", True), {**entry(f"{activity}/saved/saved_posts.json"), "Hashes": {}}):
     assert trashed(case) == [], case

@@ -205,7 +205,7 @@ with redirect_stderr(io.StringIO()):
 assert sorted((p.url, p.kind) for p in posts) == [(REEL, "shared"), ("https://www.instagram.com/reel/Cd/", "saved"), (CLIP, "shared")]
 assert posts[-1].kind == "saved"
 line = interests.caption_line(next(p for p in posts if p.url == REEL), now)
-assert line == "2.0 | Tides by with #tea | tea", line
+assert line == "6.0 | Tides by with #tea | tea", line
 
 # Shares alone make topics, without an export, and a share older than 30 days does not count.
 instagram.exports = lambda: []

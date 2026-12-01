@@ -22,16 +22,16 @@ import shares
 EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
 KEEP_DAYS = 40  # longer than DAYS, for an export that came late
-WEIGHT = {"saved": 1, "shared": 2}
+WEIGHT = {"saved": 3, "shared": 6}
 MAX_BYTES = 50_000_000  # of one page
 PAGE = re.compile(r"(?:^|/)saved_posts(?:_\d+)?\.(html|json)$")
 
 # A full export also has likes, messages and logins: copy only these pages. A "/" in {} would make rclone list the whole Drive.
 COPY = "/meta-*/instagram-*/your_instagram_activity/saved/saved_posts*.{html,json}"
 EXPORT_FOLDER = re.compile(r"meta-[\w-]+")
-SUBFOLDER = re.compile(r"instagram-[\w.-]+(/your_instagram_activity(/(likes|saved))?)?")
+ALLOWED_FOLDER = re.compile(r"instagram-[\w.-]+(/your_instagram_activity(/(likes|saved))?)?")
 # The other files of an export of likes and saved posts. They go to the trash without a copy.
-OTHER_FILE = re.compile(r"instagram-[\w.-]+/your_instagram_activity/(likes/liked_(comments|posts(_\d+)?)|saved/saved_(music|collections))\.(json|html)")
+ALLOWED_FILE = re.compile(r"instagram-[\w.-]+/your_instagram_activity/(likes/liked_(comments|posts(_\d+)?)|saved/saved_(music|collections))\.(json|html)")
 
 
 class Post(NamedTuple):
@@ -112,8 +112,10 @@ def repair(text: str) -> str:
 
 
 def from_json(data: bytes) -> list[Post]:
-    posts = []
-    for row in json.loads(data):
+    posts, rows = [], json.loads(data)
+    if not isinstance(rows, list):  # {} would look like a week without saves
+        raise ValueError("another layout")
+    for row in rows:
         fields, groups = {}, {}
         for x in row["label_values"]:
             if "label" in x:
@@ -187,8 +189,8 @@ def finished(folder: dict, entries: list[dict], copies: Path, now: datetime) -> 
     files = [e for e in entries if not e["IsDir"]]
     pages = [e for e in files if PAGE.search(e["Path"])]
     if (not pages or now - newest < timedelta(hours=24)
-            or not all(SUBFOLDER.fullmatch(e["Path"]) for e in entries if e["IsDir"])
-            or not all(OTHER_FILE.fullmatch(e["Path"]) for e in files if e not in pages)):
+            or not all(ALLOWED_FOLDER.fullmatch(e["Path"]) for e in entries if e["IsDir"])
+            or not all(ALLOWED_FILE.fullmatch(e["Path"]) for e in files if e not in pages)):
         return False
     for page in pages:
         path = copies / page["Path"]
