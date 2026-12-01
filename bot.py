@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Telegram bot: links sent from my own chat go into the Shared feed. /now rebuilds the paper.
 
+A post that shares.py accepts is only a signal for the Interests section: it goes to no feed and no log.
+
 Appends "YYYY-MM-DD<TAB>url<TAB>title" to data/shared.tsv and writes the newest links to
 www/feeds/shared.xml with each article's text. The server fetches the articles, so the
 e-reader contacts only this server: some sites block KOReader, and News Downloader would
@@ -22,6 +24,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import ratings
+import shares
 from fetch import NO_COMMENTS
 from footer import footer
 
@@ -263,9 +266,23 @@ def handle(msg):
     urls = links(msg)
     if not urls:
         return {"text": HELP, "reply_markup": KEYBOARD}
-    new = [[date.today().isoformat(), u, fetch(u).replace("\t", " ")] for u in urls]
+    posts, rest = set(), []
+    for u in urls:
+        if post := shares.accepted(u):
+            posts.add(post)
+        else:
+            rest.append(u)
+    try:
+        for post in posts:
+            shares.add(post)
+        added = f"\nAdded {len(posts)} post{'s' * (len(posts) > 1)} to your interests." if posts else ""
+    except OSError as e:
+        added = f"\nError: {e}"
+    if not rest:
+        return {"text": added.strip()}
+    new = [[date.today().isoformat(), u, fetch(u).replace("\t", " ")] for u in rest]
     old = add(new)
-    note = "".join(f"\nMoved the oldest link to the archive: {name(r)}" for r in old)
+    note = added + "".join(f"\nMoved the oldest link to the archive: {name(r)}" for r in old)
     reply = view()
     reply["text"] = html.escape("Added: " + ", ".join(name(r) for r in new) + note) + "\n\n" + reply["text"]
     return reply
