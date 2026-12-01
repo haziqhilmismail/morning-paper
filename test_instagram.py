@@ -11,6 +11,7 @@ import zipfile
 from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import instagram
 import interests
@@ -221,33 +222,37 @@ try:
 except PermissionError:
     os.chmod(instagram.EXPORTS, 0o700)
 
-# The copy from Drive: only the two pages, old copies go, my own zips stay, and a failure is one line.
+# The copy from Drive: only the pages, old copies go, my own files stay, and a failure is one line.
 tools = tmp / "bin"
 tools.mkdir()
-os.environ["INSTAGRAM_DRIVE"] = "fake:"
-(tools / "timeout").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "{tmp}/rclone-args"\necho secretword >&2\nexit $FAKE_RC\n')
+(tools / "timeout").write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "{tmp}/rclone-args"\nenv | grep ^RCLONE_ > "{tmp}/rclone-env"\n'
+                               'echo secretword >&2\nexit $FAKE_RC\n')
 (tools / "timeout").chmod(0o755)
 path, os.environ["PATH"] = os.environ["PATH"], f"{tools}:{os.environ['PATH']}"
-for name in ("meta-1/x/liked_posts.html", "meta-2/x/liked_posts.html", "mine.zip"):
+os.environ.update(INSTAGRAM_DRIVE="fake:", RCLONE_CONFIG="", RCLONE_EXCLUDE="x")
+for name in ("drive/meta-1/x/liked_posts.html", "drive/meta-1/x/liked_posts.json.ab.partial", "drive/meta-2/x/liked_posts.html", "meta-3/liked_posts.html", "mine.zip"):
     (instagram.EXPORTS / name).parent.mkdir(parents=True, exist_ok=True)
     (instagram.EXPORTS / name).write_text("x")
-    if "2" not in name:
+    if "meta-2" not in name:
         os.utime(instagram.EXPORTS / name, (time.time() - 41 * 86400,) * 2)
+(instagram.EXPORTS / "drive/meta-1/broken.json").symlink_to(tmp / "nothing")
 for code, message in (("0", ""), ("1", "instagram: Drive failed, CalledProcessError\n")):
-    os.environ["FAKE_RC"], err = code, io.StringIO()
-    with redirect_stderr(err):
+    os.environ["FAKE_RC"] = code
+    with redirect_stderr(io.StringIO()) as err:
         instagram.fetch()
     assert err.getvalue() == message
-assert "copy\nfake:\n" in (tmp / "rclone-args").read_text() and instagram.ON_DRIVE in (tmp / "rclone-args").read_text()
-left = {str(p.relative_to(instagram.EXPORTS)) for p in instagram.exports()}
-assert "meta-2/x/liked_posts.html" in left and "mine.zip" in left and "meta-1/x/liked_posts.html" not in left
+assert "copy\nfake:\n" in (tmp / "rclone-args").read_text() and (tmp / "rclone-env").read_text() == ""
+assert all(c in (tmp / "rclone-args").read_text() and not instagram.re.search(r"\{[^}]*/", c) for c in instagram.COPY)
+left = {str(p.relative_to(instagram.EXPORTS)) for p in instagram.EXPORTS.rglob("*") if p.is_file()}
+assert {"drive/meta-2/x/liked_posts.html", "meta-3/liked_posts.html", "mine.zip"} <= left and not any("meta-1" in x for x in left)
 os.environ["PATH"] = path
-del os.environ["INSTAGRAM_DRIVE"]
+for name in ("RCLONE_CONFIG", "RCLONE_EXCLUDE", "INSTAGRAM_DRIVE"):
+    del os.environ[name]
 
 # The deletion on Drive. Each case changes one thing of an export that may go.
 UTC = datetime(2026, 12, 3, tzinfo=timezone.utc)
 activity = "instagram-me-2026-12-01-Ab1/your_instagram_activity"
-page = (instagram.EXPORTS / "meta-2026-Dec-01" / activity / "likes/liked_posts.json")
+page = instagram.EXPORTS / "drive/meta-2026-Dec-01" / activity / "likes/liked_posts.json"
 page.parent.mkdir(parents=True)
 page.write_text("[]")
 
@@ -256,52 +261,61 @@ def entry(path, folder=False, day="2026-12-01T09:00:00.123Z", md5=hashlib.md5(b"
     return {"Path": path, "Name": path.split("/")[-1], "IsDir": folder, "ModTime": day, "Hashes": {"md5": md5}}
 
 
-def purged(*changes, top=None, only=None):
+def trashed(*changes, top=None, only=None, remotes="b2: b2\nfake:   drive\n", fails=""):
     drive = {e["Path"]: e for e in (*[entry(p, True) for p in (activity.split("/")[0], activity, f"{activity}/likes")],
                                     entry(f"{activity}/likes/liked_posts.json"), entry(f"{activity}/likes/liked_comments.json", md5="0"))}
     drive.update({e["Path"]: e for e in changes})
     calls = []
 
-    def fake(command, path, *args):
-        calls.append((command, path, *args))
+    def fake(command, *args):
+        if command == "listremotes":
+            return remotes
         if command == "lsjson":
-            return json.dumps((top or [entry("meta-2026-Dec-01", True)]) if path == "fake:" else [*(only if only is not None else drive.values())]).encode()
+            found = top or [entry("meta-2026-Dec-01", True)]
+            return json.dumps(found if args[0] == "fake:" else list(drive.values()) if only is None else only)
+        calls.append((command, *args))
+        if fails and fails in args[0]:
+            raise ValueError("secretword")
 
-    instagram.rclone = fake
-    instagram.tidy("fake:", UTC)
-    return [c for c in calls if c[0] != "lsjson"]
+    with mock.patch.object(instagram, "rclone", fake), redirect_stderr(io.StringIO()) as err:
+        instagram.trash_finished("fake:", UTC)
+    assert "secretword" not in err.getvalue()
+    return calls
 
 
-assert purged() == [("purge", "fake:/meta-2026-Dec-01", "--drive-use-trash=true")]
+base, trash = "fake:/meta-2026-Dec-01", "--drive-use-trash=true"
+every = [("deletefile", f"{base}/{activity}/likes/liked_comments.json", trash), ("deletefile", f"{base}/{activity}/likes/liked_posts.json", trash),
+         ("rmdirs", base, trash)]
+assert trashed() == every and trashed(fails="comments") == every[:1]
 new = "2026-12-02T09:00:00Z"
 for case in (entry(f"{activity}/messages", True), entry(f"{activity}/messages/inbox.json"), entry("notes.txt"), entry("media", True),
              entry(f"{activity}/likes/liked_posts.json", md5="0"), entry(f"{activity}/saved/saved_posts.json"),
-             entry(f"{activity}/likes/photo.jpg"), entry(f"{activity}/likes/sub/x.json"), entry(activity, True, new),
-             entry(f"{activity}/likes/liked_comments.json", day=new), entry("facebook-me", True), {**entry("x.json"), "Hashes": {}}):
-    assert purged(case) == [], case
-assert purged(only=[]) == [] and purged(top=[entry("meta-2026-Dec-01", True, new)]) == []
-for name in ("Photos", "meta-", "meta-a/b", "meta-..", "Meta advisual", ""):
-    assert purged(top=[entry(name, True) | {"Name": name}]) == [], name
-assert purged(top=[entry("meta-2026-Dec-01", True)] * 2) == []
+             entry(f"{activity}/likes/liked_posts_part2.json"), entry(f"{activity}/likes/photo.jpg"), entry(f"{activity}/likes/form"),
+             entry(f"{activity}/likes/sub/x.json"), entry(activity, True, new), entry(f"{activity}/likes/liked_comments.json", day=new),
+             entry("facebook-me", True), {**entry(f"{activity}/likes/liked_posts.json"), "Hashes": {}}):
+    assert trashed(case) == [], case
+assert trashed(only=[]) == [] and trashed(top=[entry("meta-2026-Dec-01", True, new)]) == []
+for name in ("Photos", "meta-", "meta-a/b", "meta-..", "Meta advisual", "", "meta-9"):
+    (instagram.EXPORTS / "drive" / name).mkdir(parents=True, exist_ok=True) if name != "meta-9" else None
+    assert trashed(top=[{**entry("x", True), "Name": name}]) == [], name
+assert trashed(top=[entry("meta-2026-Dec-01", True)] * 2) == []
+for remotes in ("fake: local\n", "b2: b2\n", ""):
+    try:
+        trashed(remotes=remotes)
+        raise AssertionError("a remote without a trash must raise")
+    except ValueError:
+        pass
 page.write_text("{broken")
-assert purged(entry(f"{activity}/likes/liked_posts.json", md5=hashlib.md5(b"{broken").hexdigest())) == []
+assert trashed(entry(f"{activity}/likes/liked_posts.json", md5=hashlib.md5(b"{broken").hexdigest())) == []
 page.unlink()
-assert purged() == []
+assert trashed() == []
 
 # It runs only when it is on and the copy worked.
-for on, fails, want in (("on", False, 1), ("", False, 0), ("yes", False, 0), ("on", True, 0)):
-    runs = []
-
-    def copy(*args):
-        if fails:
-            raise ValueError("secretword")
-
-    instagram.rclone, instagram.tidy = copy, lambda *a: runs.append(a)
-    os.environ.update(INSTAGRAM_DRIVE="fake:", INSTAGRAM_DRIVE_DELETE=on)
-    with redirect_stderr(io.StringIO()) as err:
+for on, fails, want in (("on", None, 1), ("", None, 0), ("yes", None, 0), ("on", ValueError("secretword"), 0)):
+    with (mock.patch.dict(os.environ, INSTAGRAM_DRIVE="fake:", INSTAGRAM_DRIVE_DELETE=on), redirect_stderr(io.StringIO()) as err,
+          mock.patch.object(instagram, "rclone", side_effect=fails), mock.patch.object(instagram, "trash_finished") as run):
         instagram.fetch()
-    assert len(runs) == want and "secretword" not in err.getvalue()
-del os.environ["INSTAGRAM_DRIVE"]
+    assert run.call_count == want and "secretword" not in err.getvalue()
 
 # The command prints no text of an export.
 home = tmp / "home"

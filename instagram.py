@@ -19,17 +19,17 @@ from typing import IO, NamedTuple
 
 EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
-KEEP_DAYS = 40  # of a copy from Drive: longer than DAYS, for an export that came late
-# An export on Drive holds all that I asked Meta for, also messages and logins. Only these pages leave it.
-ON_DRIVE = "/meta-*/instagram-*/your_instagram_activity/{likes/liked,saved/saved}_posts*.{html,json}"
+KEEP_DAYS = 40  # longer than DAYS, for an export that came late
 WEIGHT = {"liked": 1, "saved": 3}
 MAX_BYTES = 50_000_000  # of one page
 PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.(html|json)$")
 
-# An export with anything else is never deleted.
+# A full export also has messages and logins: copy only these pages. A "/" in {} would make rclone list the whole Drive.
+COPY = [f"/meta-*/instagram-*/your_instagram_activity/{x}_posts*.{{html,json}}" for x in ("likes/liked", "saved/saved")]
 EXPORT_FOLDER = re.compile(r"meta-[\w-]+")
-LIKES_FOLDER = re.compile(r"|instagram-[\w.-]+(/your_instagram_activity(/(likes|saved))?)?")
-LIKES_FILE = re.compile(r"instagram-[\w.-]+/your_instagram_activity/(likes|saved)/[\w-]+\.(json|html)")
+LIKES_FOLDER = re.compile(r"instagram-[\w.-]+(/your_instagram_activity(/(likes|saved))?)?")
+# The other files that Meta adds to an export of likes and saved posts. They go to the trash without a copy.
+LIKES_FILE = re.compile(r"instagram-[\w.-]+/your_instagram_activity/(likes/liked_comments|saved/saved_(music|collections))\.(json|html)")
 
 
 class Post(NamedTuple):
@@ -115,11 +115,11 @@ def from_json(kind: str, data: bytes) -> list[Post]:
         fields, groups = {}, {}
         for x in row["label_values"]:
             if "label" in x:
-                fields.setdefault(x["label"], x.get("href") or x["value"])
+                fields.setdefault(x["label"], repair(x.get("href") or x["value"]))
             else:
                 groups[x["title"]] = [(y["label"], repair(y["value"])) for part in x["dict"] for y in part["dict"]]
         hashtags = tuple(v for k, v in groups.get("Hashtags", ()) if k == "Name")
-        posts.append(Post(fields["URL"], kind, datetime.fromtimestamp(row["timestamp"]), " ".join(repair(fields.get("Caption", "")).split()),
+        posts.append(Post(fields["URL"], kind, datetime.fromtimestamp(row["timestamp"]), " ".join(fields.get("Caption", "").split()),
                           hashtags, dict(groups.get("Owner", ())).get("Username", "")))
     return posts
 
@@ -134,25 +134,26 @@ def read_page(kind: str, form: str, f: IO[bytes]) -> list[Post]:
         page = Page(kind)
         page.feed(data.decode())
         posts = page.posts
-    # An empty JSON list is a week without likes or saves. An HTML page without posts can be a new layout.
+    # HTML without posts can be a new layout. An empty JSON list is a week without likes or saves.
     if not posts and form == "html":
         print("instagram: a page has no readable posts", file=sys.stderr)
     return posts
 
 
 def read(path: Path) -> list[Post]:
-    """The posts of a zip, or of one page of an unpacked export."""
-    posts = []
+    posts, forms = [], set()
     if m := PAGE.search(str(path)):
         with path.open("rb") as f:
             posts = read_page(m[1], m[2], f)
+        forms.add(m[2])
     else:
         with zipfile.ZipFile(path) as z:
             for info in z.infolist():
                 if m := PAGE.search(info.filename):
                     with z.open(info) as f:
                         posts += read_page(m[1], m[2], f)
-    if not posts and path.suffix != ".json":
+                    forms.add(m[2])
+    if not posts and forms != {"json"}:
         raise ValueError("no likes or saves")
     return posts
 
@@ -168,64 +169,73 @@ def exports() -> list[Path]:
     return sorted(p for p in files if p.suffix == ".zip" or PAGE.search(str(p)))
 
 
-def rclone(*args: str) -> bytes:
+def rclone(*args: str) -> str:
+    # .env is exported: an empty RCLONE_CONFIG means "no file", and other settings could hide files from a list.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RCLONE_") or (k == "RCLONE_CONFIG" and v)}
     # stderr could name the account.
-    return subprocess.run(["timeout", "5m", "rclone", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, check=True).stdout
+    return subprocess.run(["timeout", "-k", "10s", "3m", "rclone", *args], env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, text=True).stdout
 
 
-def copied(name: str, entry: dict) -> bool:
-    """The copy has the same bytes as the page on Drive, and it can be read."""
-    path = EXPORTS / name / entry["Path"]
-    if hashlib.md5(path.read_bytes()).hexdigest() != entry["Hashes"]["md5"]:
+def finished(folder: dict, entries: list[dict], copies: Path, now: datetime) -> bool:
+    """The export on Drive is complete, has only likes and saved posts, and its pages are here and readable."""
+    newest = max(datetime.fromisoformat(e["ModTime"]) for e in [folder, *entries])
+    files = [e for e in entries if not e["IsDir"]]
+    pages = [e for e in files if PAGE.search(e["Path"])]
+    if (not pages or now - newest < timedelta(hours=24)
+            or not all(LIKES_FOLDER.fullmatch(e["Path"]) for e in entries if e["IsDir"])
+            or not all(LIKES_FILE.fullmatch(e["Path"]) for e in files if e not in pages)):
         return False
-    read(path)
+    for page in pages:
+        path = copies / page["Path"]
+        if hashlib.md5(path.read_bytes()).hexdigest() != page["Hashes"]["md5"]:
+            return False
+        read(path)
     return True
 
 
-def done(name: str, entries: list[dict], now: datetime) -> bool:
-    """The export on Drive is complete, has only likes and saves, and its pages are here."""
-    pages = [e for e in entries if not e["IsDir"] and PAGE.search(e["Path"])]
-    newest = max((datetime.fromisoformat(e["ModTime"]) for e in entries), default=now)
-    return (bool(pages) and now - newest > timedelta(hours=24)
-            and all((LIKES_FOLDER if e["IsDir"] else LIKES_FILE).fullmatch(e["Path"]) for e in entries)
-            and all(copied(name, e) for e in pages))
-
-
-def tidy(remote: str, now: datetime):
-    """Move the exports that are done to the trash of Drive."""
+def trash_finished(remote: str, now: datetime):
+    if f"{remote.partition(':')[0]}: drive" not in [" ".join(x.split()) for x in rclone("listremotes", "--long").splitlines()]:
+        raise ValueError("only Drive has a trash")
     folders = json.loads(rclone("lsjson", remote, "--dirs-only"))
-    names = [f["Name"] for f in folders]
+    names, deadline = [f["Name"] for f in folders], time.monotonic() + 300
     for folder in folders:
         name = folder["Name"]
-        # Drive allows two folders with one name, and then the list and the deletion could differ.
-        if not EXPORT_FOLDER.fullmatch(name) or names.count(name) > 1:
+        copies = EXPORTS / "drive" / name
+        # Drive allows two folders with one name.
+        if not EXPORT_FOLDER.fullmatch(name) or names.count(name) > 1 or not copies.is_dir() or time.monotonic() > deadline:
             continue
         path = f"{remote.rstrip('/')}/{name}"
-        entries = json.loads(rclone("lsjson", path, "-R", "--fast-list", "--hash"))
         try:
-            ready = done(name, [*entries, {**folder, "Path": ""}], now)
-        except Exception:
-            ready = False  # an unreadable copy: keep the original
-        if ready:
-            rclone("purge", path, "--drive-use-trash=true")
+            entries = json.loads(rclone("lsjson", path, "-R", "--hash", "--drive-skip-gdocs=false", "--drive-skip-shortcuts=false"))
+            if not finished(folder, entries, copies, now):
+                continue
+            # File by file: a thing that the list did not show keeps its folder. The pages go last, so a stop in between is safe.
+            for e in sorted((e for e in entries if not e["IsDir"]), key=lambda e: bool(PAGE.search(e["Path"]))):
+                rclone("deletefile", f"{path}/{e['Path']}", "--drive-use-trash=true")
+            rclone("rmdirs", path, "--drive-use-trash=true")
+        except Exception as e:
+            print(f"instagram: kept an export on Drive, {type(e).__name__}", file=sys.stderr)
 
 
 def fetch():
     """Copy the pages of new exports from Drive. A failure leaves what earlier runs copied."""
-    remote = os.environ.get("INSTAGRAM_DRIVE")
+    remote, copies = os.environ.get("INSTAGRAM_DRIVE"), EXPORTS / "drive"
     if not remote:
         return
-    EXPORTS.mkdir(mode=0o700, exist_ok=True)
     try:
-        rclone("copy", remote, str(EXPORTS), "--include", ON_DRIVE, "--max-age", f"{KEEP_DAYS}d")
+        EXPORTS.mkdir(mode=0o700, exist_ok=True)
+        rclone("copy", remote, str(copies), *(x for pattern in COPY for x in ("--include", pattern)), "--max-age", f"{KEEP_DAYS}d")
         if os.environ.get("INSTAGRAM_DRIVE_DELETE") == "on":
-            tidy(remote, datetime.now(timezone.utc))
+            trash_finished(remote, datetime.now(timezone.utc))
     except Exception as e:
         print(f"instagram: Drive failed, {type(e).__name__}", file=sys.stderr)
-    for path in EXPORTS.glob("meta-*/**/*.*"):
-        if PAGE.search(str(path)) and time.time() - path.stat().st_mtime > KEEP_DAYS * 86400:
-            path.unlink()
+    for path in copies.rglob("*"):
+        try:
+            if path.is_file() and time.time() - path.stat().st_mtime > KEEP_DAYS * 86400:
+                path.unlink()
+        except OSError as e:
+            print(f"instagram: kept an old copy, {type(e).__name__}", file=sys.stderr)
 
 
 def recent(now: datetime) -> list[Post]:
