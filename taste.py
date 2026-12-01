@@ -39,42 +39,52 @@ def variant(k: str) -> str:
     return re.sub(r"(?<=[?&])(r|s|triedRedirect)=[^&]*&?", "", k).rstrip("&")
 
 
-def points(part: float | None, rating: str | None) -> tuple[int, int]:
+def points(part: float | None, rating: str | None, assumed: bool) -> tuple[int, int]:
     """For the reading and for the rating. part is None when nothing is known about the reading: then Good and Great
-    count as mostly read, in the points of the rating because only the rating has a date."""
+    count as mostly read, in the points of the rating because only the rating has a date. assumed is False when a
+    source of reading failed: then the reading can be known and small."""
     rated = RATING_POINTS.get(rating, 0)
     if part is None:
-        return 0, rated + ASSUMED * (rated > 0)
+        return 0, rated + ASSUMED * assumed
     return 0 if rating == "bad" else next((p for least, p in READ_POINTS if part >= least), 0), rated
 
 
 def score(row: dict, now: float, days: float = inf) -> float:
     """Each part of the points fades from its own date, and counts for that many days."""
-    parts = zip(points(row["part"], row["rating"]), (row["read_at"], row["rated_at"]))
+    parts = zip(points(row["part"], row["rating"], row["assumed"]), (row["read_at"], row["rated_at"]))
     return round(sum(n * 0.5 ** (max(0, now - at) / ratings.DAY / HALF_LIFE) for n, at in parts if n and now - at < days * ratings.DAY), 3)
 
 
-def parts_read(root: Path, articles: dict, since: float) -> dict[str, list[tuple[float, float]]]:
-    """key(url) -> part read and last time, for each place where I read it. An article that cannot be told apart is not there."""
-    found = {}
+def parts_read(root: Path, articles: dict, since: float) -> tuple[dict[str, list[tuple[float, float]]], bool]:
+    """key(url) -> part read and reading.read_date, for each place where I read it, and True when no source failed. An article that cannot be told apart is not there."""
+    found, ok = {}, True
+
+    def get(what: str, f, *args):
+        nonlocal ok
+        result = hidden.attempt(what, f, *args, failed=None)
+        ok = ok and result is not None
+        return result or {}
 
     def add(k: str, part: float, at: float) -> None:
         found.setdefault(k, []).append((min(part, 1), at))
 
+    get("new page maps", lambda: reading.map_editions(root / "data", root / "www") or True)
     keys = {}
     for k, a in articles.items():
         if ratings.origin(a) != "paper":
             keys.setdefault(reading.norm(a["title"]), []).append(k)
-    for title, (part, at) in hidden.attempt("posts", reading.posts, root, since).items():
+    for title, (part, at) in get("posts", reading.posts, root, since).items():
         if len(set(map(variant, keys.get(title, [])))) == 1:
             add(min(keys[title]), part, at)
-    stored = hidden.readable(hidden.attempt("stored articles", hidden.stored_articles, root))
+    stored = get("stored articles", hidden.stored_articles, root)
+    ok = ok and len(stored) == len(list(root.glob("data/articles/*.json")))  # one broken file hides the titles of all
+    stored = hidden.readable(stored)
     key = lambda title: ratings.key(stored[title]["url"])
-    for title, (percent, seconds, at) in hidden.attempt("phone reading", hidden.phone_visits, root, stored, since).items():
+    for title, (percent, seconds, at) in get("phone reading", hidden.phone_visits, root, stored, since).items():
         add(key(title), min(percent / 100, seconds / stored[title]["need"]), at)
-    for title, (part, at) in hidden.attempt("Kindle reading", hidden.kindle_read, root, stored, since).items():
+    for title, (part, at) in get("Kindle reading", hidden.kindle_read, root, stored, since).items():
         add(key(title), part, at)
-    return found
+    return found, ok
 
 
 def rows(root: Path, state: dict, now: float, since: float = 0) -> list[dict]:
@@ -83,7 +93,7 @@ def rows(root: Path, state: dict, now: float, since: float = 0) -> list[dict]:
     same = {}
     for k in articles:
         same.setdefault(variant(k), []).append(k)
-    parts = parts_read(root, articles, since)
+    parts, ok = parts_read(root, articles, since)
     found = []
     for keys in same.values():
         read = [x for k in keys for x in parts.get(k, [])]
@@ -97,17 +107,19 @@ def rows(root: Path, state: dict, now: float, since: float = 0) -> list[dict]:
         # A later short look must not make earlier reading new.
         read_at = max([t for p, t in read if p >= QUARTER] or [t for _, t in read], default=None)
         rated_at = rated[0] if rating else None
-        n = points(part, rating)
+        assumed = ok and part is None and rating in ("good", "great")
+        n = points(part, rating, assumed)
         at = max((t for p, t in zip(n, (read_at, rated_at)) if p), default=read_at)
         row = {"key": k, "title": a["title"], "source": a["source"], "section": a["section"], "origin": ratings.origin(a),
                "part": part, "rating": rating, "points": sum(n),
-               "date": f"{datetime.fromtimestamp(at).astimezone():%F}", "at": at, "read_at": read_at, "rated_at": rated_at}
+               "date": f"{datetime.fromtimestamp(at).astimezone():%F}", "at": at, "read_at": read_at, "rated_at": rated_at,
+               "assumed": assumed}
         found.append(row | {"score": score(row, now)})
     return sorted(found, key=lambda r: (-r["score"], r["key"]))
 
 
 def how(row: dict) -> str:
-    if row["part"] is None and row["rating"] in ("good", "great"):
+    if row["assumed"]:
         return f"rated {row['rating'].title()}, reading unknown and counted as read"
     read = "" if row["part"] is None else "read most" if row["part"] >= MOST else "read part" if row["part"] >= QUARTER else "opened"
     return ", ".join(filter(None, [read, f"rated {row['rating'].title()}" if row["rating"] else ""]))
@@ -174,7 +186,6 @@ def origins(state: dict, scores: list[dict]) -> str:
 
 def load(since: str = "") -> tuple[dict, list[dict]]:
     state = ratings.update(ROOT)
-    hidden.attempt("new page maps", reading.map_editions, ROOT / "data", ROOT / "www")
     return state, rows(ROOT, state, time.time(), datetime.fromisoformat(since).timestamp() if since else 0)
 
 

@@ -72,7 +72,7 @@ pages = lambda *n, total=10, seconds=30: [(p, total, seconds) for p in n]
 for part, rating, want in ((None, None, 0), (0.1, None, 0), (0.25, None, 1), (0.79, None, 1), (0.8, None, 3), (1, None, 3),
                            (None, "bad", -3), (0, "good", 2), (0.1, "great", 4), (0.25, "bad", -3), (1, "bad", -3), (None, "good", 5), (0.25, "good", 3),
                            (1, "good", 5), (None, "great", 7), (0.25, "great", 5), (1, "great", 7)):
-    assert sum(taste.points(part, rating)) == want, (part, rating)
+    assert sum(taste.points(part, rating, part is None and rating in ("good", "great"))) == want, (part, rating)
 
 # The e-reader: the part of a post's own pages, with no score for idle time, flips or a real book with the same title.
 VISITS = {"Few": pages(1), "Quarter": pages(1, 2, 3), "Most": pages(*range(1, 9)), "Idle": pages(1, 1, 1, 1, seconds=120),
@@ -149,7 +149,7 @@ for value, seen, want in (("great", pages(1, 2, total=100), 1), ("bad", pages(*r
     assert round(scores(root)[0]["score"], 2) == want
 # A late rating does not make old reading new, and reading or a rating older than 90 days does not count for the paper.
 for read_days, rated_days, all_, paper in ((60, 0, 4.75, 4.75), (0, 60, 4, 4), (120, 0, 4.19, 4), (0, 120, 3.25, 3), (120, 120, 0.44, None)):
-    row = {"title": "T", "source": "s", "part": 0.9, "rating": "great", "read_at": NOW - read_days * 86400, "rated_at": NOW - rated_days * 86400}
+    row = {"title": "T", "source": "s", "part": 0.9, "rating": "great", "assumed": False, "read_at": NOW - read_days * 86400, "rated_at": NOW - rated_days * 86400}
     assert round(taste.score(row, NOW), 2) == all_
     assert [n for n, *_ in taste.strongest([row], NOW)] == ([paper] if paper else [])
 root = site()
@@ -157,14 +157,38 @@ log(root, ts=-8 * 86400, t="Paper", s=500, p=100, b=100)
 rate(root, "https://p.com/0", "good", 0)
 row, = scores(root)
 assert (row["part"], row["points"], row["score"]) == (1, 5, round(2 + 3 * 0.5 ** (8 / 30), 3))
+# The same on one device: only a quarter that is read again makes the reading new.
+for later, want in ((1, 1.5), (3, 3)):
+    root = site({"Most": pages(*range(1, 11))})
+    db = sqlite3.connect(root / "data/koreader/statistics.sqlite3")
+    db.execute("UPDATE page_stat_data SET start_time = start_time - ?", (30 * 86400 - 60,))
+    db.executemany("INSERT INTO page_stat_data VALUES (0, ?, ?, 30, 10)", [(p, NOW - 1) for p in range(1, later + 1)])
+    db.commit()
+    db.close()
+    assert round(scores(root)[0]["score"], 2) == want
+row, = scores(site({"Most": [(1, 1200, 30)]}))
+assert (row["part"], row["points"]) == (0, 0)  # one page of a long post is known and small
+root = site()
+for day, n, s in ((8, 1, 500), (0, 40, 5)):
+    for _ in range(n):
+        log(root, ts=-day * 86400, t="Paper", s=s, p=100, b=100)
+assert round((NOW - scores(root)[0]["read_at"]) / 86400) == 8
+for later, want in ((70, 8), (200, 0)):
+    root = site()
+    log(root, ts=-8 * 86400, t="Paper", s=500, p=100, b=100)
+    log(root, ts=0, t="Paper", s=later, p=100, b=100)
+    assert round((NOW - scores(root)[0]["read_at"]) / 86400) == want
+# The Kindle's lines use the same date: 100 lines, 20 are a quarter, and less than that has its newest date.
+assert [reading.read_date([1] * 80 + [8] + [9] * n, 100) for n in (10, 18, 19)] == [1, 1, 8] and reading.read_date([1, 9], 100) == 9
+assert reading.read_date([1, 2, 3, 4] * 25 + [9] * 25, 125) == 4  # one page of a short post, left open
 # A later short look on another device or at another URL does not make the reading new.
-real, taste.parts_read = taste.parts_read, lambda *_: {"f.com/Both?": [(0.9, NOW - 30 * 86400), (0.1, NOW)], "f.com/Both?r=6": [(0.1, NOW)]}
+real, taste.parts_read = taste.parts_read, lambda *_: ({"f.com/Both?": [(0.9, NOW - 30 * 86400), (0.1, NOW)], "f.com/Both?r=6": [(0.1, NOW)]}, True)
 assert [r["score"] for r in scores(site())] == [1.5]
 taste.parts_read = real
 # A paper copy with another title does not lose the reading of the post, also when the post left its feed.
 LONG = "Long " * 40
 root = site({"Most": pages(*range(1, 11)), LONG: pages(*range(1, 11)), "Links": pages(*range(1, 11))})
-(root / "data/articles/9.json").write_text(json.dumps({"url": "https://f.com/Most", "title": "Most | Site"}))
+(root / "data/articles/9.json").write_text(json.dumps({"url": "https://f.com/Most", "title": "Most | Site", "html": "", "saved": "2026-11-29T00:00:00+00:00"}))
 with open(root / "data/shared.tsv", "a") as f:
     f.write(f"2026-11-29\thttps://l.com/1\t{LONG}\n2026-11-29\thttps://w.com/?p=1\tLinks\n2026-11-29\thttps://w.com/?p=2\tLinks\n")
 for k, value in ((1, "great"), (2, "bad")):  # two posts that differ only in the query are two articles
@@ -219,7 +243,14 @@ rate(root, "https://f.com/Most", "great", -50)
 (root / "data/pages/a.json").write_text("{")
 (root / "data/articles/0.json").write_text("{")
 log(root, t="Jump", s=500, p=100, b=100)
-assert got(root) == {"Most": 7}
+assert got(root) == {"Most": 4}  # a source failed, so nothing is assumed
+assert [(r["part"], r["assumed"], taste.how(r)) for r in scores(root)] == [(None, False, "rated Great")]
+for path, text in (("data/koreader/statistics.sqlite3", "x" * 5000), ("data/articles/0.json", "{"), ("data/articles/0.json", "[]"), ("www/editions/a.epub", "x")):
+    broken = site()
+    log(broken, u="https://f.com/Most", r="great", at=NOW)
+    assert got(broken) == {"Most": 7}
+    (broken / path).write_text(text)
+    assert got(broken) == {"Most": 4}, path
 log(root, u="https://f.com/Most", r="great", at=datetime.now().timestamp(), ts=datetime.now().timestamp() - NOW)  # the next clock is real
 here = Path(__file__).resolve().parent
 for f in here.glob("*.py"):

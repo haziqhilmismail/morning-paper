@@ -103,22 +103,33 @@ def page_visits(root: Path, columns: str) -> list[tuple]:
         db.close()
 
 
+def read_date(times, size: float, visits: int = 2) -> float:
+    """When the newest quarter of the article was read, so that a short later look does not make old reading new.
+    times: the last time of each unit of the article (line, cell or second). size: the number of units.
+    One page can be more than a quarter and left open, so the quarter needs that many different visits."""
+    newest = sorted(times, reverse=True)
+    latest = sorted(set(newest), reverse=True)[:visits][-1]
+    for n, at in enumerate(newest, 1):
+        if n >= QUARTER * size and at <= latest:
+            return at
+    return newest[0]
+
+
 def posts(root: Path, since: float = 0) -> dict[str, tuple[float, float]]:
-    """norm(title) -> (part read, last time) of each KOReader book without an author, from its own pages.
+    """norm(title) -> (part read, read_date) of each KOReader book without an author, from its own pages.
 
     A feed post or a shared link is one book, so its page numbers give the part directly. Another font size
     gives another number of pages, so the pages become cells. The same post can also be two books."""
-    cells, pages, last = {}, {}, {}
+    cells, pages = {}, {}
     for title, author, page, total, seconds, at in page_visits(root, "b.title, b.authors, p.page, p.total_pages, p.duration, p.start_time"):
         # News Downloader writes no author. A real book has one, so a novel with the title of a post does not count.
         if author not in (None, "", "N/A") or seconds < PAGE_SECONDS or at < since or not 1 <= page <= total:
             continue
         title = norm(one_line(title or ""))  # as ratings.py stores it
-        cells.setdefault(title, set()).update(range((page - 1) * CELLS // total, page * CELLS // total))
+        cells.setdefault(title, {}).update(dict.fromkeys(range((page - 1) * CELLS // total, max((page - 1) * CELLS // total + 1, page * CELLS // total)), at))
         pages.setdefault(title, set()).add((page, total))
-        last[title] = at
     # One page can be left open, or be all of a short post. One page of a long post is a known small part.
-    return {t: (len(c) / CELLS, last[t]) for t, c in cells.items() if len({p for p, _ in pages[t]}) > 1 or len(c) / CELLS < QUARTER}
+    return {t: (len(c) / CELLS, read_date(c.values(), CELLS)) for t, c in cells.items() if len({p for p, _ in pages[t]}) > 1 or len(c) / CELLS < QUARTER}
 
 
 if __name__ == "__main__":

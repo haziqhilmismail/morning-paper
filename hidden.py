@@ -61,20 +61,22 @@ def rated_urls(root: Path, articles: list[dict]) -> set[str]:
 
 
 def phone_visits(root: Path, articles: dict[str, dict], since: float = 0) -> dict[str, tuple[int, int, float]]:
-    """title -> percent of the text that the phone showed, seconds without the idle time, last time."""
-    seconds, percent, last = Counter(), Counter(), {}
+    """title -> percent of the text that the phone showed, seconds without the idle time, reading.read_date."""
+    seconds, percent, times, last = Counter(), Counter(), {}, {}
     for ts, q in ratings.phone_log(root):
         try:
             title = reading.norm(q["t"][0])
             if ts < max(since, articles[title]["since"]):
                 continue
-            seconds[title] += max(0, int(q["s"][0]) - PHONE_IDLE)
+            active = max(0, int(q["s"][0]) - PHONE_IDLE)
+            seconds[title] += active
             # A page without b sent only p, the percent of the whole page. It is never above b.
             percent[title] = max(percent[title], int(q.get("b", q["p"])[0]))
+            times.setdefault(title, []).extend([ts] * min(active, int(articles[title]["need"])))
             last[title] = max(last.get(title, 0), ts)
         except (KeyError, ValueError):
             continue
-    return {t: (percent[t], seconds[t], last[t]) for t in last}
+    return {t: (percent[t], seconds[t], reading.read_date(times[t] or [at], articles[t]["need"], 1)) for t, at in last.items()}
 
 
 def phone_read(root: Path, articles: dict[str, dict]) -> set[str]:
@@ -117,7 +119,7 @@ def edition_lines(visits: list[tuple], total: int, page_map: list[list], article
 
 
 def kindle_read(root: Path, articles: dict[str, dict], since: float = 0) -> dict[str, tuple[float, float]]:
-    """title -> part of its lines read and last time, with NEARLY all lines read in all editions together.
+    """title -> part of its lines read and reading.read_date, with NEARLY all lines read in all editions together.
     One page is not enough, because it can be left open.
 
     Only editions with a list of links after each article count, which is where the page model can tell two
@@ -131,17 +133,18 @@ def kindle_read(root: Path, articles: dict[str, dict], since: float = 0) -> dict
     seen = {}
     for (md5, total), visits in layouts.items():
         for title, lines in edition_lines(visits, total, maps[md5], articles):
-            seen.setdefault(title, {}).update((n, at) for n, at in lines.items() if n in range(articles[title]["lines"]))
-    return {t: (len(lines) / articles[t]["lines"], max(lines.values())) for t, lines in seen.items()
+            before = seen.setdefault(title, {})
+            before.update((n, max(at, before.get(n, 0))) for n, at in lines.items() if n in range(articles[title]["lines"]))
+    return {t: (len(lines) / articles[t]["lines"], reading.read_date(lines.values(), articles[t]["lines"])) for t, lines in seen.items()
             if len(set(lines.values())) > 1 and len(lines) >= NEARLY * articles[t]["lines"]}
 
 
-def attempt(what: str, f, *args):
+def attempt(what: str, f, *args, failed={}):
     try:
         return f(*args)
     except Exception as e:  # the paper is more important than this filter
         print(f"no {what} ({type(e).__name__}: {e})", file=sys.stderr)
-        return {}
+        return failed
 
 
 def update(root: Path = ROOT) -> None:
