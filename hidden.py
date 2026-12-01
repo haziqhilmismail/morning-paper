@@ -74,13 +74,13 @@ def phone_visits(root: Path, articles: dict[str, dict], since: float = 0) -> dic
             last[title] = max(last.get(title, 0), ts)
         except (KeyError, ValueError):
             continue
-    return {t: (percent[t], seconds[t], last[t]) for t in last if seconds[t]}
+    return {t: (percent[t], seconds[t], last[t]) for t in last}
 
 
 def phone_read(root: Path, articles: dict[str, dict]) -> set[str]:
     """Titles that the phone showed to the end of the text, for long enough."""
     return {t for t, (percent, seconds, _) in phone_visits(root, articles).items()
-            if percent >= PHONE_END and seconds >= articles[t]["need"]}
+            if seconds and percent >= PHONE_END and seconds >= articles[t]["need"]}
 
 
 def placed(total: int, page_map: list[list], articles: dict[str, dict]):

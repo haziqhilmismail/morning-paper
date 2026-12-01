@@ -70,9 +70,9 @@ def got(root):
 pages = lambda *n, total=10, seconds=30: [(p, total, seconds) for p in n]
 # The table of points.
 for part, rating, want in ((None, None, 0), (0.1, None, 0), (0.25, None, 1), (0.79, None, 1), (0.8, None, 3), (1, None, 3),
-                           (None, "bad", -3), (0.25, "bad", -3), (1, "bad", -3), (None, "good", 2), (0.25, "good", 3),
-                           (1, "good", 5), (None, "great", 4), (0.25, "great", 5), (1, "great", 7)):
-    assert taste.points(part, rating) == want, (part, rating)
+                           (None, "bad", -3), (0, "good", 2), (0.1, "great", 4), (0.25, "bad", -3), (1, "bad", -3), (None, "good", 5), (0.25, "good", 3),
+                           (1, "good", 5), (None, "great", 7), (0.25, "great", 5), (1, "great", 7)):
+    assert sum(taste.points(part, rating)) == want, (part, rating)
 
 # The e-reader: the part of a post's own pages, with no score for idle time, flips or a real book with the same title.
 VISITS = {"Few": pages(1), "Quarter": pages(1, 2, 3), "Most": pages(*range(1, 9)), "Idle": pages(1, 1, 1, 1, seconds=120),
@@ -81,7 +81,7 @@ VISITS = {"Few": pages(1), "Quarter": pages(1, 2, 3), "Most": pages(*range(1, 9)
           "Shared": pages(*range(1, 10)), "Bad": pages(*range(1, 11)), "Same": pages(*range(1, 11)),
           "Both": pages(*range(1, 11)), "Unknown": pages(*range(1, 11))}
 root = site(VISITS)
-WANT = {"Quarter": 1, "Most": 3, "Resized": 3, "Great": 3, "Shared": 3, "Bad": 3, "Both": 3}
+WANT = {"Few": 0, "Idle": 0, "Quarter": 1, "Most": 3, "Resized": 3, "Great": 3, "Shared": 3, "Bad": 3, "Both": 3}
 assert got(root) == WANT
 assert scores(root) == scores(root)
 assert {r["title"]: r["origin"] for r in scores(root) if r["title"] in ("Most", "Shared", "Both")} == {
@@ -94,7 +94,9 @@ rate(root, "https://f.com/Bad", "dislike", -50)  # an old link
 rate(root, "https://f.com/Most", "like", -50)
 rate(root, "https://f.com/Unread", "good", -50)
 rate(root, "https://f.com/Both", "bad", -50)  # the feed's post, read as the shared link
-assert got(root) == WANT | {"Great": 7, "Bad": -3, "Most": 5, "Unread": 2, "Both": -3}
+assert got(root) == WANT | {"Great": 7, "Bad": -3, "Most": 5, "Unread": 5, "Both": -3}
+assert [(r["part"], taste.how(r)) for r in scores(root) if r["title"] == "Unread"] == [
+    (None, "rated Good, reading unknown and counted as read")]
 rate(root, "https://f.com/Bad", "none", -40)
 rate(root, "https://f.com/Unread", "none", -40)
 assert got(root) == WANT | {"Great": 7, "Most": 5, "Both": -3}
@@ -108,6 +110,13 @@ log(root, t="Old phone", s=150, p=30)
 log(root, t="Twin", s=500, p=100, b=100)  # two articles have this title
 assert got(root) == {"Paper": 3, "Jump": 0, "Old phone": 1}
 assert {r["part"] for r in scores(root)} == {1, 0.11, 0.3}
+
+# A short visit is known reading, so a Good there does not assume more.
+root = site()
+log(root, t="Paper", s=50, p=6, b=6)
+assert got(root) == {"Paper": 0}
+rate(root, "https://p.com/0", "good", 0)
+assert got(root) == {"Paper": 2}
 
 # The paper on the e-reader: an article of an old edition that the page model can place, and nothing of a new one.
 MAP = [["Paper", 360], ["Jump", 360], ["Old phone", 360]]
@@ -124,22 +133,34 @@ state = {"articles": {k: {"title": t, "source": s, "section": "S", "origin": "fe
          "ratings": {"a?": {"r": "great", "at": NOW - 60 * 86400}, "b?": {"r": "bad", "at": NOW - 30 * 86400},
                      "c?": {"r": "good", "at": NOW + 9e6}, "d?": {"r": "great", "at": NOW - 91 * 86400}}}
 rows = taste.rows(site(), state, NOW)
-assert [(r["title"], r["score"]) for r in rows] == [("C", 2), ("A", 1), ("D", 0.489), ("B", -1.5)]
-assert taste.block(rows, NOW).splitlines() == [
-    "3 ratings in the last 90 days: weak hints only", "+2.0 | C | c.com | S | rated Good | 0 days ago",
-    "+1.0 | A | a.com | S | rated Great | 60 days ago", "-1.5 | B | b.com | S | rated Bad | 30 days ago"]
+assert [(r["title"], r["score"]) for r in rows] == [("C", 5), ("A", 1.75), ("D", 0.855), ("B", -1.5)]
+COUNTED = "reading unknown and counted as read"
+assert taste.strongest(rows, NOW) == [(5, "C", f"rated Good, {COUNTED}"), (1.75, "A", f"rated Great, {COUNTED}"), (-1.5, "B", "rated Bad")]
 assert taste.origins(state, rows) == "shared: 0 articles, 0 read, 0 rated\nfeed: 4 articles, 0 read, 4 rated\npaper: 0 articles, 0 read, 0 rated"
-assert taste.block([], NOW) == ""
+assert taste.block([], NOW, set()) == ""
 many = [{**rows[0], "source": s} for s in "x" * 9 + "".join(map(chr, range(200, 240)))]
-assert len(taste.block(many, NOW).splitlines()) == 1 + 30
-assert len(taste.block(many[:9], NOW).splitlines()) == 1 + 5
+assert len(taste.strongest(many, NOW)) == 30 and len(taste.strongest(many[:9], NOW)) == 5
 
 
 # An old rating stays old after a short look, or after reading that Bad cancels.
-for value, seen, want in (("great", pages(1, 2, total=100), 1), ("bad", pages(*range(1, 11)), -0.75), ("great", pages(1, 2, 3), 5)):
+for value, seen, want in (("great", pages(1, 2, total=100), 1), ("bad", pages(*range(1, 11)), -0.75), ("great", pages(1, 2, 3), 2)):
     root = site({"Most": seen})
     log(root, ts=-60 * 86400, u="https://f.com/Most", r=value, at=NOW - 60 * 86400)
     assert round(scores(root)[0]["score"], 2) == want
+# A late rating does not make old reading new, and reading or a rating older than 90 days does not count for the paper.
+for read_days, rated_days, all_, paper in ((60, 0, 4.75, 4.75), (0, 60, 4, 4), (120, 0, 4.19, 4), (0, 120, 3.25, 3), (120, 120, 0.44, None)):
+    row = {"title": "T", "source": "s", "part": 0.9, "rating": "great", "read_at": NOW - read_days * 86400, "rated_at": NOW - rated_days * 86400}
+    assert round(taste.score(row, NOW), 2) == all_
+    assert [n for n, *_ in taste.strongest([row], NOW)] == ([paper] if paper else [])
+root = site()
+log(root, ts=-8 * 86400, t="Paper", s=500, p=100, b=100)
+rate(root, "https://p.com/0", "good", 0)
+row, = scores(root)
+assert (row["part"], row["points"], row["score"]) == (1, 5, round(2 + 3 * 0.5 ** (8 / 30), 3))
+# A later short look on another device or at another URL does not make the reading new.
+real, taste.parts_read = taste.parts_read, lambda *_: {"f.com/Both?": [(0.9, NOW - 30 * 86400), (0.1, NOW)], "f.com/Both?r=6": [(0.1, NOW)]}
+assert [r["score"] for r in scores(site())] == [1.5]
+taste.parts_read = real
 # A paper copy with another title does not lose the reading of the post, also when the post left its feed.
 LONG = "Long " * 40
 root = site({"Most": pages(*range(1, 11)), LONG: pages(*range(1, 11)), "Links": pages(*range(1, 11))})
@@ -152,7 +173,7 @@ for feed in (None, FEED.format("")):
     if feed:
         (root / "www/feeds/1.xml").write_text(feed)
     assert sorted((r["title"][:5], r["points"], r["origin"]) for r in scores(root)) == [
-        ("Links", -3, "shared"), ("Links", 4, "shared"), ("Long ", 3, "shared"), ("Most", 3, "feed")]
+        ("Links", -3, "shared"), ("Links", 7, "shared"), ("Long ", 3, "shared"), ("Most", 3, "feed")]
 # The part never rounds up over a limit.
 row = scores(site({"Most": [(p, 200, 30) for p in range(1, 160)]}))[0]
 assert (row["part"], row["points"], taste.how(row)) == (0.79, 1, "read part")
@@ -161,23 +182,34 @@ assert (row["part"], row["points"], taste.how(row)) == (0.79, 1, "read part")
 def limited(*rows):
     """The limits for (rating, source, days ago) rows."""
     at = lambda d: NOW - d * 86400
-    return taste.limits([{"rating": v, "source": s, "rated_at": at(d)} for v, s, d in rows], NOW)
+    return taste.limits([{"rating": v, "source": s, "rated_at": at(d)} for v, s, d in rows], NOW, {"x.com", "y.com"})
 
 
 bad, good, great = ("bad", "x.com", 1), ("good", "y.com", 1), ("great", "X.com", 1)
-assert limited(bad, bad, bad) == ["3 ratings in the last 90 days: weak hints only"]
-assert limited(*[good] * 5, (None, "x.com", 1)) == ["5 ratings in the last 90 days: enough to use"]
-assert limited(*[bad] * 2, *[good] * 3)[1:] == ["LIMIT 1 | x.com"]
-assert limited(*[bad] * 2, ("good", "X.com", 1), *[good] * 3)[1:] == []
-assert limited(*[bad] * 3, great, *[good] * 3)[1:] == []
-assert limited(*[bad] * 4)[1:] == limited(*[bad] * 4, *[good] * 3)[1:] == ["LIMIT 0 | x.com"]
-assert limited(*[bad] * 5, great)[1:] == ["LIMIT 1 | X.com"]
-assert limited(*[("bad", "x.com", 91)] * 4, *[good] * 5)[1:] == []
+assert limited(bad, bad, bad) == (False, [])
+assert limited(*[good] * 5, (None, "x.com", 1)) == (True, [])
+assert limited(*[("bad", "private.com", 1)] * 5) == (True, [])
+assert limited(*[bad] * 2, *[good] * 3)[1] == ["LIMIT 1 | x.com"]
+assert limited(*[bad] * 2, ("good", "X.com", 1), *[good] * 3)[1] == []
+assert limited(*[bad] * 3, great, *[good] * 3)[1] == []
+assert limited(*[bad] * 4)[1] == limited(*[bad] * 4, *[good] * 3)[1] == ["LIMIT 0 | x.com"]
+assert limited(*[bad] * 5, great)[1] == ["LIMIT 1 | X.com"]
+assert limited(*[("bad", "x.com", 91)] * 4, *[good] * 5)[1] == []
 # One article with two URLs is one rating.
 root = site()
 for url in ("https://f.com/Both", "https://f.com/Both?r=6", "https://f.com/Great", "https://f.com/Most", "https://f.com/Few"):
     rate(root, url, "bad" if "Both" in url else "good", -50)
-assert taste.limits(scores(root), NOW) == ["4 ratings in the last 90 days: weak hints only"]
+assert taste.limits(scores(root), NOW, set()) == (False, []) and sum(r["rating"] is not None for r in scores(root)) == 4
+# A name is public when the paper or a feed has it, also when I shared the same article.
+for url in ("https://f.com/Both", "https://s.com/1", "https://p.com/0"):
+    with open(root / "data/shared.tsv", "a") as f:
+        f.write(f"2026-11-29\t{url}\tX\n")
+assert taste.public_names(ratings.update(root)) == {"f.com", "p.com"}
+links = {"source": "s.com", "title": "X", "section": "Shared link", "origin": "shared"}
+assert ratings.combine(ratings.combine(links, {**links, "origin": "paper"}), links)["public"] and not ratings.combine(None, links)["public"]
+assert taste.public_names({"articles": {"k": ratings.combine(None, links)}}) == set()
+(root / "www/feeds/1.xml").write_text(FEED.format(""))
+assert taste.public_names(ratings.update(root)) == {"f.com", "p.com"}
 
 # Missing or broken input never stops the paper, and the other inputs still count.
 assert got(site(stats=False)) == {}
@@ -187,12 +219,12 @@ rate(root, "https://f.com/Most", "great", -50)
 (root / "data/pages/a.json").write_text("{")
 (root / "data/articles/0.json").write_text("{")
 log(root, t="Jump", s=500, p=100, b=100)
-assert got(root) == {"Most": 4}
+assert got(root) == {"Most": 7}
 log(root, u="https://f.com/Most", r="great", at=datetime.now().timestamp(), ts=datetime.now().timestamp() - NOW)  # the next clock is real
 here = Path(__file__).resolve().parent
 for f in here.glob("*.py"):
     (root / f.name).write_text(f.read_text())
-run = lambda *args: subprocess.run([sys.executable, "taste.py", *args], cwd=root, text=True, capture_output=True, check=True).stdout
-assert run().splitlines()[1].startswith("+4.0 | Most | f.com | Feed | rated Great") and run() == run()
+run = lambda *args: subprocess.run([sys.executable, "taste.py", *args], cwd=root, env={**os.environ, "PATH": ""}, text=True, capture_output=True, check=True).stdout
+assert run().strip() == ""  # Claude is not there: no subjects, and no title
 assert json.loads(run("rows"))["key"] == "f.com/Most?"
 print("ok")

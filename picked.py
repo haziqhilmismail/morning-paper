@@ -3,8 +3,9 @@
 
 picked.py list: print the articles of the last 14 days, and evergreen ones of the last 90 days, newest
 first, one "date | title | writer | URL" line each.
-picked.py save: read Claude's answer on stdin. Write data/queue.txt, data/spares.txt and data/topics.tsv,
-without articles that the paper had in the last 90 days.
+picked.py save [YYYY-MM-DD]: read Claude's answer on stdin. Write data/queue.txt, data/spares.txt and data/topics.tsv,
+without articles that the paper had in the last 90 days, and posts and shared links
+that I read (since that day) or rated.
 The articles of today do not count in either, so a second run on the same day makes a full edition.
 
 A pick counts from its fetch, so a pick that could not be fetched can come back.
@@ -122,9 +123,20 @@ def again(picks: list[tuple[str, str]], found: list[Stored]) -> list[tuple[str, 
     return kept
 
 
-def save(answer: str) -> bool:
+def had(since: str = "") -> set[str]:
+    """Keys of the posts and shared links that I read or rated. The curation does not get them, so it cannot leave them out."""
+    try:
+        import taste  # it imports this file
+        return {k for r in taste.load(since)[1] if r["points"] and r["origin"] != "paper" for k in (r["key"], taste.variant(r["key"]))}
+    except Exception as e:  # the message can quote a title
+        print(f"no list of read posts: {type(e).__name__}", file=sys.stderr)
+        return set()
+
+
+def save(answer: str, read: set[str] = frozenset()) -> bool:
     found = stored(time.time() - URL_DAYS * 86400)
-    picks, spares, repeats = parse(answer, {key(a.url) for a in blocked(found)}, lambda rows: again(rows, found))
+    today = {key(a.url) for a in found if a.in_paper and a.today}
+    picks, spares, repeats = parse(answer, {key(a.url) for a in blocked(found)} | read - today, lambda rows: again(rows, found))
     for url in repeats:
         print(f"already picked: {rules.one_line(url)}", file=sys.stderr)
     run = int(time.time())
@@ -138,7 +150,7 @@ def save(answer: str) -> bool:
 
 def main() -> int:
     if sys.argv[1] == "save":
-        return 0 if save(sys.stdin.read()) else 1
+        return 0 if save(sys.stdin.read(), had(*sys.argv[2:])) else 1
     sections, topics = rules.Sections.load(ROOT / "sections.txt"), rules.load_topics(DATA / "topics.tsv")
     try:
         writers = json.loads((DATA / "writers.json").read_text())

@@ -15,6 +15,7 @@ from rules import one_line
 
 PAGE_SECONDS = 15  # a shorter visit is a flip. On 13 real posts, 10 and 15 agreed on which were read in full, and 20 lost 3 of 10
 CELLS = 1000
+QUARTER = 0.2  # the part read that counts as about a quarter
 # The page model: an article's length is its number of lines of text. Measured against KOReader's own layout
 # of 3 editions at font sizes 16 to 32. ponytail: a page near an article's edge counts for no article, and
 # an exact map would need KOReader on the server.
@@ -116,8 +117,8 @@ def posts(root: Path, since: float = 0) -> dict[str, tuple[float, float]]:
         cells.setdefault(title, set()).update(range((page - 1) * CELLS // total, page * CELLS // total))
         pages.setdefault(title, set()).add((page, total))
         last[title] = at
-    # One page can be left open, or be all of a short post.
-    return {t: (len(c) / CELLS, last[t]) for t, c in cells.items() if len({p for p, _ in pages[t]}) > 1}
+    # One page can be left open, or be all of a short post. One page of a long post is a known small part.
+    return {t: (len(c) / CELLS, last[t]) for t, c in cells.items() if len({p for p, _ in pages[t]}) > 1 or len(c) / CELLS < QUARTER}
 
 
 if __name__ == "__main__":

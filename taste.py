@@ -5,7 +5,8 @@ rows() is the interface for a recommender, one row for each article with a ratin
 measured. It is computed from the logs, KOReader's statistics and the ratings, so the same input gives the same rows.
 Who chose the article (origin) does not change the points.
 
-taste.py [YYYY-MM-DD]: print the MY TASTE block for curate.sh. Reading before that day does not count.
+taste.py [YYYY-MM-DD]: print the MY TASTE block for curate.sh. Reading before that day does not count. The curation
+opens web pages, so the block has no title and nothing that I did: only general subjects (subjects.py) and the limits.
 taste.py rows: print the rows as JSON lines. taste.py origins: how much I read and rate of what each origin chose.
 """
 import json
@@ -14,6 +15,7 @@ import sys
 import time
 from collections import Counter
 from datetime import datetime
+from math import inf
 from pathlib import Path
 
 import hidden
@@ -21,9 +23,10 @@ import ratings
 import reading
 
 ROOT = Path(__file__).resolve().parent
-QUARTER, MOST = 0.2, hidden.NEARLY  # the part read that counts as about a quarter, and as most of it
+QUARTER, MOST = reading.QUARTER, hidden.NEARLY  # the part read that counts as about a quarter, and as most of it
 READ_POINTS = ((MOST, 3), (QUARTER, 1))  # the first that fits, and 0 below
 RATING_POINTS = {"bad": -3, "good": 2, "great": 4}
+ASSUMED = READ_POINTS[0][1]  # for Good and Great when the reading could not be measured
 AGAINST = {"bad": 1, "good": -1, "great": -2}  # what a rating counts for a limit on its writer or site
 HALF_LIFE = 30  # days
 DAYS = 90  # older reading and ratings have no effect on the paper
@@ -36,19 +39,27 @@ def variant(k: str) -> str:
     return re.sub(r"(?<=[?&])(r|s|triedRedirect)=[^&]*&?", "", k).rstrip("&")
 
 
-def points(part: float | None, rating: str | None) -> int:
-    """part is None when nothing is known about the reading."""
-    read = next((p for least, p in READ_POINTS if (part or 0) >= least), 0)
-    return RATING_POINTS["bad"] if rating == "bad" else read + RATING_POINTS.get(rating, 0)
+def points(part: float | None, rating: str | None) -> tuple[int, int]:
+    """For the reading and for the rating. part is None when nothing is known about the reading: then Good and Great
+    count as mostly read, in the points of the rating because only the rating has a date."""
+    rated = RATING_POINTS.get(rating, 0)
+    if part is None:
+        return 0, rated + ASSUMED * (rated > 0)
+    return 0 if rating == "bad" else next((p for least, p in READ_POINTS if part >= least), 0), rated
 
 
-def parts_read(root: Path, articles: dict, since: float) -> dict[str, tuple[float, float]]:
-    """key(url) -> part read, last time. An article that cannot be told apart is not there."""
+def score(row: dict, now: float, days: float = inf) -> float:
+    """Each part of the points fades from its own date, and counts for that many days."""
+    parts = zip(points(row["part"], row["rating"]), (row["read_at"], row["rated_at"]))
+    return round(sum(n * 0.5 ** (max(0, now - at) / ratings.DAY / HALF_LIFE) for n, at in parts if n and now - at < days * ratings.DAY), 3)
+
+
+def parts_read(root: Path, articles: dict, since: float) -> dict[str, list[tuple[float, float]]]:
+    """key(url) -> part read and last time, for each place where I read it. An article that cannot be told apart is not there."""
     found = {}
 
     def add(k: str, part: float, at: float) -> None:
-        before = found.get(k, (0, 0))
-        found[k] = max(before[0], min(part, 1)), max(before[1], at)
+        found.setdefault(k, []).append((min(part, 1), at))
 
     keys = {}
     for k, a in articles.items():
@@ -75,62 +86,82 @@ def rows(root: Path, state: dict, now: float, since: float = 0) -> list[dict]:
     parts = parts_read(root, articles, since)
     found = []
     for keys in same.values():
-        read = [parts[k] for k in keys if k in parts]
+        read = [x for k in keys for x in parts.get(k, [])]
         rated = max(((r["at"], r["r"]) for k in keys if (r := state["ratings"].get(k))), default=(0, "none"))
         rating = rated[1] if rated[1] in ratings.RATED else None
         if not read and not rating:
             continue
         k = min(keys, key=lambda k: (ratings.ORIGINS.index(ratings.origin(articles[k])), k))
         a, part = articles[k], max((p for p, _ in read), default=None)
-        # Reading that earns no points, or that Bad cancels, must not make an old rating new.
-        when = [t for p, t in read if points(p, None) and rating != "bad"] + [rated[0]] * bool(rating)
-        at = max(when or [t for _, t in read])
+        part = part if part is None else int(part * 100 + 1e-9) / 100
+        # A later short look must not make earlier reading new.
+        read_at = max([t for p, t in read if p >= QUARTER] or [t for _, t in read], default=None)
+        rated_at = rated[0] if rating else None
         n = points(part, rating)
-        found.append({"key": k, "title": a["title"], "source": a["source"], "section": a["section"], "origin": ratings.origin(a),
-                      "part": part if part is None else int(part * 100 + 1e-9) / 100, "rating": rating, "points": n,
-                      "score": round(n * 0.5 ** (max(0, now - at) / ratings.DAY / HALF_LIFE), 3),
-                      "date": f"{datetime.fromtimestamp(at).astimezone():%F}", "at": at, "rated_at": rated[0] if rating else None})
+        at = max((t for p, t in zip(n, (read_at, rated_at)) if p), default=read_at)
+        row = {"key": k, "title": a["title"], "source": a["source"], "section": a["section"], "origin": ratings.origin(a),
+               "part": part, "rating": rating, "points": sum(n),
+               "date": f"{datetime.fromtimestamp(at).astimezone():%F}", "at": at, "read_at": read_at, "rated_at": rated_at}
+        found.append(row | {"score": score(row, now)})
     return sorted(found, key=lambda r: (-r["score"], r["key"]))
 
 
 def how(row: dict) -> str:
+    if row["part"] is None and row["rating"] in ("good", "great"):
+        return f"rated {row['rating'].title()}, reading unknown and counted as read"
     read = "" if row["part"] is None else "read most" if row["part"] >= MOST else "read part" if row["part"] >= QUARTER else "opened"
     return ", ".join(filter(None, [read, f"rated {row['rating'].title()}" if row["rating"] else ""]))
 
 
-def limits(scores: list[dict], now: float) -> list[str]:
-    """How many ratings there are, then a limit for each writer or site that got repeated Bad ratings."""
+def limits(scores: list[dict], now: float, public: set[str]) -> tuple[bool, list[str]]:
+    """Are the ratings enough to use, and a limit for each writer or site that got repeated Bad ratings. A name that
+    only my shared links have stays out of the curation."""
     rated = [r for r in scores if r["rating"] and now - r["rated_at"] < DAYS * ratings.DAY]
     net, names = Counter(), {}
     for r in rated:
         net[r["source"].lower()] += AGAINST[r["rating"]]
         names[r["source"].lower()] = r["source"]
-    strong = len(rated) >= MIN_RATINGS
-    lines = [f"{len(rated)} ratings in the last {DAYS} days: " + ("enough to use" if strong else "weak hints only")]
+    strong, lines = len(rated) >= MIN_RATINGS, []
     for s, n in net.most_common():
+        if s not in public:
+            continue
         if n >= 4:
             lines.append(f"LIMIT 0 | {names[s]}")
         elif n >= 2 and strong:
             lines.append(f"LIMIT 1 | {names[s]}")
-    return lines
+    return strong, lines
 
 
-def block(scores: list[dict], now: float) -> str:
-    """The limits and the scores for curate.sh. The titles are text from the web, as one field of a line."""
-    scores = [r for r in scores if r["points"] and now - r["at"] < DAYS * ratings.DAY]
-    if not scores:
-        return ""
-    lines = limits(scores, now)
-    liked = [r for r in scores if r["points"] > 0]
-    for some in (liked, [r for r in reversed(scores) if r["points"] < 0]):
+def public_names(state: dict) -> set[str]:
+    return {a["source"].lower() for a in state["articles"].values() if ratings.public(a)}
+
+
+def strongest(scores: list[dict], now: float) -> list[tuple[float, str, str]]:
+    """(score, title, what I did) of the rows that count for the paper: the most liked, then the most disliked."""
+    import subjects  # not for rows() and the limits: they must work without it
+    recent = [(n, r) for r in scores if (n := score(r, now, DAYS)) and subjects.safe(r["title"])]
+    recent.sort(key=lambda x: -x[0])
+    found = []
+    for some in ([x for x in recent if x[0] > 0], [x for x in reversed(recent) if x[0] < 0]):
         per_source = Counter()
-        for r in some:
+        for n, r in some:
             s = r["source"].lower()
             if per_source.total() < LIMIT and per_source[s] < MAX_PER_SOURCE:
                 per_source[s] += 1
-                lines.append(f"{r['score']:+.1f} | {r['title']} | {r['source']} | {r['section']} | {how(r)} | "
-                             f"{int(max(0, now - r['at']) / ratings.DAY)} days ago")
-    return "\n".join(lines)
+                found.append((n, r["title"], how(r)))
+    return found
+
+
+def block(scores: list[dict], now: float, public: set[str]) -> str:
+    """The text for the curation. Without subjects the limits still count."""
+    strong, lines = limits(scores, now, public)
+    try:
+        import subjects
+        liked, less = subjects.find(strongest(scores, now), not strong)
+    except Exception as e:  # the message of an exception can quote a title
+        print(f"no taste subjects: {type(e).__name__}", file=sys.stderr)
+        liked = less = []
+    return "\n".join(["VARIETY"] * strong + lines + [f"MORE | {x}" for x in liked] + [f"LESS | {x}" for x in less])
 
 
 def origins(state: dict, scores: list[dict]) -> str:
@@ -141,17 +172,21 @@ def origins(state: dict, scores: list[dict]) -> str:
     return "\n".join(f"{o}: {all_[o]} articles, {read[o]} read, {rated[o]} rated" for o in ratings.ORIGINS)
 
 
+def load(since: str = "") -> tuple[dict, list[dict]]:
+    state = ratings.update(ROOT)
+    hidden.attempt("new page maps", reading.map_editions, ROOT / "data", ROOT / "www")
+    return state, rows(ROOT, state, time.time(), datetime.fromisoformat(since).timestamp() if since else 0)
+
+
 def main(*args: str) -> None:
     """rows and origins have all reading: the day is only for the paper."""
-    now, state = time.time(), ratings.update(ROOT)
-    hidden.attempt("new page maps", reading.map_editions, ROOT / "data", ROOT / "www")
     command = args[0] if args else ""
-    scores = rows(ROOT, state, now, datetime.fromisoformat(command).timestamp() if command[:1].isdigit() else 0)
+    state, scores = load(command if command[:1].isdigit() else "")
     if command == "rows":
         for r in scores:
             print(json.dumps(r))
     else:
-        print(origins(state, scores) if command == "origins" else block(scores, now))
+        print(origins(state, scores) if command == "origins" else block(scores, time.time(), public_names(state)))
 
 
 if __name__ == "__main__":
