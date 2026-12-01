@@ -57,7 +57,7 @@
 			const b = document.createElement("button");
 			b.type = "button";
 			b.textContent = name;
-			b.mine = () => { const r = ratings()[url]?.r; return r === value || (!!old && r === old); };
+			b.mine = () => [value, old].includes(ratings()[url]?.r ?? null);
 			b.addEventListener("click", () => {
 				const all = ratings();
 				keep({ ...all, [url]: { r: b.mine() ? "none" : value, at: Date.now() / 1000 } });

@@ -124,15 +124,60 @@ state = {"articles": {k: {"title": t, "source": s, "section": "S", "origin": "fe
          "ratings": {"a?": {"r": "great", "at": NOW - 60 * 86400}, "b?": {"r": "bad", "at": NOW - 30 * 86400},
                      "c?": {"r": "good", "at": NOW + 9e6}, "d?": {"r": "great", "at": NOW - 91 * 86400}}}
 rows = taste.rows(site(), state, NOW)
-assert [(r["title"], r["decayed"]) for r in rows] == [("C", 2), ("A", 1), ("D", 0.489), ("B", -1.5)]
-assert taste.block(state, rows, NOW).splitlines() == [
+assert [(r["title"], r["score"]) for r in rows] == [("C", 2), ("A", 1), ("D", 0.489), ("B", -1.5)]
+assert taste.block(rows, NOW).splitlines() == [
     "3 ratings in the last 90 days: weak hints only", "+2.0 | C | c.com | S | rated Good | 0 days ago",
     "+1.0 | A | a.com | S | rated Great | 60 days ago", "-1.5 | B | b.com | S | rated Bad | 30 days ago"]
 assert taste.origins(state, rows) == "shared: 0 articles, 0 read, 0 rated\nfeed: 4 articles, 0 read, 4 rated\npaper: 0 articles, 0 read, 0 rated"
-assert taste.block(state, [], NOW) == ""
+assert taste.block([], NOW) == ""
 many = [{**rows[0], "source": s} for s in "x" * 9 + "".join(map(chr, range(200, 240)))]
-assert len(taste.block(state, many, NOW).splitlines()) == 1 + 30
-assert len(taste.block(state, many[:9], NOW).splitlines()) == 1 + 5
+assert len(taste.block(many, NOW).splitlines()) == 1 + 30
+assert len(taste.block(many[:9], NOW).splitlines()) == 1 + 5
+
+
+# An old rating stays old after a short look, or after reading that Bad cancels.
+for value, seen, want in (("great", pages(1, 2, total=100), 1), ("bad", pages(*range(1, 11)), -0.75), ("great", pages(1, 2, 3), 5)):
+    root = site({"Most": seen})
+    log(root, ts=-60 * 86400, u="https://f.com/Most", r=value, at=NOW - 60 * 86400)
+    assert round(scores(root)[0]["score"], 2) == want
+# A paper copy with another title does not lose the reading of the post, also when the post left its feed.
+LONG = "Long " * 40
+root = site({"Most": pages(*range(1, 11)), LONG: pages(*range(1, 11)), "Links": pages(*range(1, 11))})
+(root / "data/articles/9.json").write_text(json.dumps({"url": "https://f.com/Most", "title": "Most | Site"}))
+with open(root / "data/shared.tsv", "a") as f:
+    f.write(f"2026-11-29\thttps://l.com/1\t{LONG}\n2026-11-29\thttps://w.com/?p=1\tLinks\n2026-11-29\thttps://w.com/?p=2\tLinks\n")
+for k, value in ((1, "great"), (2, "bad")):  # two posts that differ only in the query are two articles
+    rate(root, f"https://w.com/?p={k}", value, -50 + k)
+for feed in (None, FEED.format("")):
+    if feed:
+        (root / "www/feeds/1.xml").write_text(feed)
+    assert sorted((r["title"][:5], r["points"], r["origin"]) for r in scores(root)) == [
+        ("Links", -3, "shared"), ("Links", 4, "shared"), ("Long ", 3, "shared"), ("Most", 3, "feed")]
+# The part never rounds up over a limit.
+row = scores(site({"Most": [(p, 200, 30) for p in range(1, 160)]}))[0]
+assert (row["part"], row["points"], taste.how(row)) == (0.79, 1, "read part")
+
+
+def limited(*rows):
+    """The limits for (rating, source, days ago) rows."""
+    at = lambda d: NOW - d * 86400
+    return taste.limits([{"rating": v, "source": s, "rated_at": at(d)} for v, s, d in rows], NOW)
+
+
+bad, good, great = ("bad", "x.com", 1), ("good", "y.com", 1), ("great", "X.com", 1)
+assert limited(bad, bad, bad) == ["3 ratings in the last 90 days: weak hints only"]
+assert limited(*[good] * 5, (None, "x.com", 1)) == ["5 ratings in the last 90 days: enough to use"]
+assert limited(*[bad] * 2, *[good] * 3)[1:] == ["LIMIT 1 | x.com"]
+assert limited(*[bad] * 2, ("good", "X.com", 1), *[good] * 3)[1:] == []
+assert limited(*[bad] * 3, great, *[good] * 3)[1:] == []
+assert limited(*[bad] * 4)[1:] == limited(*[bad] * 4, *[good] * 3)[1:] == ["LIMIT 0 | x.com"]
+assert limited(*[bad] * 5, great)[1:] == ["LIMIT 1 | X.com"]
+assert limited(*[("bad", "x.com", 91)] * 4, *[good] * 5)[1:] == []
+# One article with two URLs is one rating.
+root = site()
+for url in ("https://f.com/Both", "https://f.com/Both?r=6", "https://f.com/Great", "https://f.com/Most", "https://f.com/Few"):
+    rate(root, url, "bad" if "Both" in url else "good", -50)
+assert taste.limits(scores(root), NOW) == ["4 ratings in the last 90 days: weak hints only"]
 
 # Missing or broken input never stops the paper, and the other inputs still count.
 assert got(site(stats=False)) == {}

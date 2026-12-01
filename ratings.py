@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """My Bad, Good and Great ratings, from the phone reader and the KOReader plugin. taste.py makes the scores.
 
 The phone sends each tap to the paper-web log (reader/progress.js), and the plugin uploads
@@ -12,7 +11,6 @@ import os
 import sys
 import time
 import xml.etree.ElementTree as ET
-from collections import Counter
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,14 +19,11 @@ from rules import one_line
 
 ROOT = Path(__file__).resolve().parent
 DAY = 86400
-DAYS = 90  # a rating older than this has no effect
-MIN_RATINGS = 5  # below this, ratings are weak hints
 KEEP_ARTICLES = 180 * DAY  # an e-reader can be offline for a long time before it sends a rating
 MAX_FILE = 5_000_000
 # The e-reader's links, the old editions on it and cached phone pages say like and dislike.
-VALUES = {"like": "good", "dislike": "bad"} | {v: v for v in ("bad", "good", "great", "none")}
 RATED = ("bad", "good", "great")
-AGAINST = {"bad": 1, "good": -1, "great": -2}  # what a rating counts for a limit on its writer or site
+VALUES = {"like": "good", "dislike": "bad"} | {v: v for v in (*RATED, "none")}
 ORIGINS = ("shared", "feed", "paper")  # who chose the article: the first that had it in this order
 
 
@@ -41,6 +36,17 @@ def site(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
 
 
+def origin(article: dict) -> str:
+    """Articles that were stored before the origin was, have only their section."""
+    return article.get("origin") or {"Feed": "feed", "Shared link": "shared"}.get(article["section"], "paper")
+
+
+def combine(before: dict | None, article: dict) -> dict:
+    """One article from two places. A paper copy must not replace the title that a post has on the e-reader."""
+    first = min(article, before or article, key=lambda a: ORIGINS.index(origin(a)))
+    return {**article, "title": first["title"], "source": first["source"], "origin": origin(first)}
+
+
 def published(root: Path) -> dict[str, dict]:
     """key(url) -> title, source (writer or site), section and origin of each article on this server now."""
     found = {}
@@ -50,9 +56,8 @@ def published(root: Path) -> dict[str, dict]:
             host = site(url)
         except ValueError:
             return
-        k = key(url)
-        found[k] = {"title": field(title), "source": field(source or host)[:60], "section": field(section),
-                    "origin": min(origin, found.get(k, {}).get("origin", origin), key=ORIGINS.index)}
+        a = {"title": field(title), "source": field(source or host)[:60], "section": field(section), "origin": origin}
+        found[key(url)] = combine(found.get(key(url)), a)
 
     for feed in (root / "www" / "feeds").glob("[0-9]*.xml"):
         try:
@@ -140,11 +145,6 @@ def merge(ratings: dict, taps, articles: dict) -> None:
             ratings[k] = {"r": VALUES[value], "at": at}
 
 
-def origin(article: dict) -> str:
-    """Articles that were stored before the origin was, have only their section."""
-    return article.get("origin") or {"Feed": "feed", "Shared link": "shared"}.get(article["section"], "paper")
-
-
 def load(path: Path) -> dict:
     empty = {"articles": {}, "ratings": {}, "ereader": {}}
     if not path.exists():
@@ -166,8 +166,7 @@ def update(root: Path = ROOT) -> dict:
         now = time.time()
         articles = {k: a for k, a in state["articles"].items() if now - a["seen"] < KEEP_ARTICLES}
         for k, a in published(root).items():
-            first = min(a["origin"], origin(articles.get(k, a)), key=ORIGINS.index)
-            articles[k] = {**a, "origin": first, "seen": now}
+            articles[k] = {**combine(articles.get(k), a), "seen": now}
         for r in state["ratings"].values():
             r["r"] = VALUES[r["r"]]
         merge(state["ratings"], phone_taps(root), articles)
@@ -182,21 +181,3 @@ def update(root: Path = ROOT) -> dict:
             os.fsync(f.fileno())
         tmp.replace(path)
     return state
-
-
-def limits(state: dict, now: float) -> list[str]:
-    """How many ratings there are, then a limit for each writer or site that got repeated Bad ratings."""
-    rated = [(r["r"], state["articles"][k]["source"]) for k, r in state["ratings"].items()
-             if r["r"] in RATED and now - r["at"] < DAYS * DAY]
-    net, names = Counter(), {}
-    for value, source in rated:
-        net[source.lower()] += AGAINST[value]
-        names[source.lower()] = source
-    strong = len(rated) >= MIN_RATINGS
-    lines = [f"{len(rated)} ratings in the last {DAYS} days: " + ("enough to use" if strong else "weak hints only")]
-    for s, n in net.most_common():
-        if n >= 4:
-            lines.append(f"LIMIT 0 | {names[s]}")
-        elif n >= 2 and strong:
-            lines.append(f"LIMIT 1 | {names[s]}")
-    return lines

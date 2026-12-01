@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from feeds import add_footers
-from ratings import limits, update
+from ratings import update
 
 NOW = int(time.time())
 ROOT = Path(tempfile.mkdtemp())
@@ -121,28 +121,6 @@ assert show()[1].startswith("great | Two")
 assert show()[1].endswith("shared")
 (ROOT / "data/shared.tsv").write_text("")
 assert show()[1].endswith("shared")
-
-
-def ratings(*rows):
-    """(value, source, days ago) rows as a state."""
-    return {"articles": {str(i): {"source": s} for i, (_, s, _) in enumerate(rows)},
-            "ratings": {str(i): {"r": v, "at": NOW - d * 86400} for i, (v, _, d) in enumerate(rows)}}
-
-
-def limited(*rows):
-    return limits(ratings(*rows), NOW)[1:]
-
-
-bad, good, great = ("bad", "x.com", 1), ("good", "y.com", 1), ("great", "X.com", 1)
-assert limits(ratings(bad, bad, bad), NOW) == ["3 ratings in the last 90 days: weak hints only"]
-assert limits(ratings(*[good] * 5, ("none", "x.com", 1)), NOW) == ["5 ratings in the last 90 days: enough to use"]
-assert limited(*[bad] * 2, *[good] * 3) == ["LIMIT 1 | x.com"]
-assert limited(*[bad] * 2, ("good", "X.com", 1), *[good] * 3) == []
-assert limited(*[bad] * 3, great, *[good] * 3) == []
-assert limited(*[bad] * 4, *[good] * 3) == ["LIMIT 0 | x.com"]
-assert limited(*[bad] * 4) == ["LIMIT 0 | x.com"]
-assert limited(*[bad] * 5, great) == ["LIMIT 1 | X.com"]
-assert limited(*[("bad", "x.com", 91)] * 4, *[good] * 5) == []
 
 out = add_footers(FEED)
 for verb in ("dislike", "like", "great"):

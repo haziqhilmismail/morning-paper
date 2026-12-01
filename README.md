@@ -81,7 +81,7 @@ The bot and the automatic update are optional. The bot starts a run when you sen
 flowchart TD
 	start(["05:15 or /now"]) --> feeds["feeds.py<br/>gets your feeds"]
 	feeds --> curate["curate.sh<br/>asks Claude"]
-	topics[/"Topics, essays,<br/>reading, ratings,<br/>picked before"/] --> curate
+	topics[/"Topics, essays,<br/>taste scores,<br/>picked before"/] --> curate
 	curate --> answer{"Any<br/>answer?"}
 	answer -- "yes" --> seen{"Picked on an<br/>earlier day?"}
 	answer -- "no" --> queue["Queue"]
@@ -148,11 +148,11 @@ Every article you read or rate gets points, the same for a shared link, a feed p
 
 An article you never opened or rated isn't neutral, it's unknown, so it has no score. Points fade by half every 30 days. `ratings.py` merges the taps from the phone and the e-reader, and the newest tap on an article wins. Old Like and Dislike taps count as Good and Bad. `taste.py` adds the reading and gives Claude the result as MY TASTE: up to 30 articles above 0 and 30 below, at most 5 of each from one writer or site, and nothing older than 90 days.
 
-Reading counts by how much of the article you saw, and time matters only as a minimum. A feed post or a shared link is a separate book in KOReader, so its page numbers give the part directly. A page counts after 15 seconds and at least 2 pages must count, which means a page left open adds nothing after its first 15 seconds. On the phone, the part can't be larger than your active time allows at twice the normal reading speed. For the paper on the e-reader, the rules under **When an article leaves the paper** apply, and when they can't tell which article you read, your reading stays unknown.
+Reading counts by how much of the article you saw, and time matters only as a minimum. A feed post or a shared link is a separate book in KOReader, so its page numbers give the part directly. A page counts after 15 seconds and at least 2 pages must count, which means a page left open adds nothing after its first 15 seconds. On the phone, the part can't be larger than your active time allows at twice the normal reading speed. For the paper on the e-reader, the rules under **When an article leaves the paper** apply, and when they can't tell which article you read, your reading stays unknown. So on the e-reader, rate the paper's articles: in editions with **This week**, only a rating counts.
 
-`python3 taste.py rows` prints the scores as JSON lines (`taste.rows()` in code), one row per article: `key` (the URL without tracking), `title`, `source`, `section`, `origin` (shared, feed or paper), `part`, `rating`, `points`, `decayed`, `date` and `at`. The rows are computed again each time and nothing is stored, so a rerun with the same data gives the same rows. `python3 taste.py origins` shows how many articles from each origin you read and rated.
+`python3 taste.py rows` prints the scores as JSON lines (`taste.rows()` in code), one row for each article with a rating or with reading that could be measured: `key` (the URL without tracking), `title`, `source`, `section`, `origin` (shared, feed or paper), `part`, `rating`, `points`, `score` (the points after the fading), `date`, `at` and `rated_at`. The rows are computed again each time and nothing is stored, so a rerun with the same data gives the same rows. `python3 taste.py origins` shows how many articles from each origin you read and rated.
 
-With fewer than 5 ratings, a rating without any reading only breaks ties. A Bad counts 1 against its writer or site, a Good takes 1 off and a Great takes 2 off. From 5 ratings on, a writer or site at 2 or more gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 or more, it gets none, whatever the total. Your topics and their numbers in `my-prompt.txt` always come first. If you never read or rate anything, the prompt has no scores and there are no **Your reading** picks.
+With fewer than 5 ratings, a rating of an article that you didn't read at least a quarter of only breaks ties. A Bad counts 1 against its writer or site, a Good takes 1 off and a Great takes 2 off. From 5 ratings on, a writer or site at 2 or more gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 or more, it gets none, whatever the total. Your topics and their numbers in `my-prompt.txt` always come first. If you never read or rate anything, the prompt has no scores and there are no **Your reading** picks.
 
 ### Interests from your chats (optional)
 
@@ -268,7 +268,7 @@ One sync gets the new edition, the 6 feed slots and the Shared feed. Each feed g
 
 ### Optional: send your reading statistics
 
-The curation uses what you read to pick 2 articles. It counts feed posts and paper articles, and it ignores books, so a novel (or somebody else's) doesn't change your paper.
+The curation uses what you read to pick 2 articles. It counts feed posts and shared links (paper articles only from older editions, see [above](#how-reading-and-ratings-change-the-picks)), and it ignores books, so a novel (or somebody else's) doesn't change your paper.
 
 KOReader's statistics don't say where a file came from. A book without an author counts as a feed post or a shared link only if one of your feeds or Telegram links had its title, and only when no other article has the same one. For the paper, `reading.py` recognizes the edition by its file hash and estimates where each article is from its number of lines.
 

@@ -3,7 +3,7 @@
 
 run.sh calls this right before the build. Once an edition of today is out, the list of today stays, so no
 article leaves the paper before the next day. Any problem hides less, and never stops the paper.
-The stored articles stay, so the picks, the ratings and MY READING do not change.
+The stored articles stay, so the picks, the ratings and MY TASTE do not change.
 """
 import json
 import sys
@@ -83,9 +83,9 @@ def phone_read(root: Path, articles: dict[str, dict]) -> set[str]:
             if percent >= PHONE_END and seconds >= articles[t]["need"]}
 
 
-def placed(total: int, page_map: list[list], articles: dict[str, dict], part: float = NEARLY):
+def placed(total: int, page_map: list[list], articles: dict[str, dict]):
     """(title, lowest and highest page that can be its first, lines on a page) of each article that the
-    page model can tell apart from its neighbours, when it must tell if that part was read."""
+    page model can tell apart from its neighbours."""
     per_page = sum(n for _, n in page_map) / (total - reading.FRONT_PAGES)
     edge, tail = reading.edge_pages(total), inf  # tail: pages from the end of a text to the next article
     for i, (title, start, end) in enumerate(reading.spans(total, page_map)):
@@ -93,12 +93,12 @@ def placed(total: int, page_map: list[list], articles: dict[str, dict], part: fl
         pages = a["lines"] / per_page if a else 0
         before, tail = tail, end - start - pages
         # A text on one page can be read at a glance or left open: no way to tell.
-        if pages >= 2 and min(before, tail) + part * pages > 2 * edge:
+        if pages >= 2 and min(before, tail) + NEARLY * pages > 2 * edge:
             # Only the front pages come before the first article, and their number is known.
             yield reading.norm(title), start - (edge if i else 0), start + edge, per_page
 
 
-def edition_lines(visits: list[tuple], total: int, page_map: list[list], articles: dict[str, dict], part: float):
+def edition_lines(visits: list[tuple], total: int, page_map: list[list], articles: dict[str, dict]):
     """(title, {line that was on screen for long enough: last time}) from the visits of one edition in one layout.
 
     A link from the front page lands on the article's first page. The page model can be off by an edge, so the
@@ -106,7 +106,7 @@ def edition_lines(visits: list[tuple], total: int, page_map: list[list], article
     page, the pages can be the end of the article before. The same holds for a visit that is too short for its page."""
     landings = [p for (p, _, _), (before, _, _) in zip(visits, [(inf, 0, 0), *visits])
                 if before <= reading.FRONT_PAGES and p > before + 1]
-    for title, low, high, per_page in placed(total, page_map, articles, part):
+    for title, low, high, per_page in placed(total, page_map, articles):
         first = low if low == reading.FRONT_PAGES + 1 else min((p for p in landings if low <= p <= high), default=None)
         if first is None:
             continue
@@ -116,8 +116,8 @@ def edition_lines(visits: list[tuple], total: int, page_map: list[list], article
                       for n in range(span)}
 
 
-def kindle_read(root: Path, articles: dict[str, dict], part: float = NEARLY, since: float = 0) -> dict[str, tuple[float, float]]:
-    """title -> part of its lines read and last time, in all editions together, from that part up.
+def kindle_read(root: Path, articles: dict[str, dict], since: float = 0) -> dict[str, tuple[float, float]]:
+    """title -> part of its lines read and last time, with NEARLY all lines read in all editions together.
     One page is not enough, because it can be left open.
 
     Only editions with a list of links after each article count, which is where the page model can tell two
@@ -125,15 +125,15 @@ def kindle_read(root: Path, articles: dict[str, dict], part: float = NEARLY, sin
     off (measured, 4.5 of 419), so only a few of them could count. There only a rating or the phone hides one."""
     maps = reading.page_maps(root / "data")
     layouts = {}
-    for md5, total, *visit in reading.rows(root, "b.md5, p.total_pages, p.page, p.duration, p.start_time"):
+    for md5, total, *visit in reading.page_visits(root, "b.md5, p.total_pages, p.page, p.duration, p.start_time"):
         if visit[-1] >= since and md5 in maps and maps[md5][0][0] and total > reading.FRONT_PAGES:
             layouts.setdefault((md5, total), []).append(tuple(visit))
     seen = {}
     for (md5, total), visits in layouts.items():
-        for title, lines in edition_lines(visits, total, maps[md5], articles, part):
+        for title, lines in edition_lines(visits, total, maps[md5], articles):
             seen.setdefault(title, {}).update((n, at) for n, at in lines.items() if n in range(articles[title]["lines"]))
     return {t: (len(lines) / articles[t]["lines"], max(lines.values())) for t, lines in seen.items()
-            if len(set(lines.values())) > 1 and len(lines) >= part * articles[t]["lines"]}
+            if len(set(lines.values())) > 1 and len(lines) >= NEARLY * articles[t]["lines"]}
 
 
 def attempt(what: str, f, *args):
@@ -150,12 +150,12 @@ def update(root: Path = ROOT) -> None:
         return
     articles = earlier_articles(root)
     by_title = readable(articles)
-    rated = attempt("ratings", rated_urls, root, articles)
+    rated = set(attempt("ratings", rated_urls, root, articles))
     attempt("new page maps", reading.map_editions, root / "data", root / "www")
     titles = {*attempt("phone reading", phone_read, root, by_title), *attempt("Kindle reading", kindle_read, root, by_title)}
-    read = {by_title[t]["url"] for t in titles}.difference(rated)
+    read = {by_title[t]["url"] for t in titles} - rated
     tmp = root / "data" / ".hidden.json"
-    tmp.write_text(json.dumps({"day": rules.today(), "urls": sorted(read.union(rated))}))
+    tmp.write_text(json.dumps({"day": rules.today(), "urls": sorted(rated | read)}))
     tmp.replace(root / "data" / "hidden.json")
     print(f"hidden: {len(read)} read, {len(rated)} rated")
 

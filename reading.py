@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """What the e-reader's statistics say about reading. KOReader stores no file path, so:
 - A feed post or a shared link is a book of its own, known by its title.
 - A paper edition is known by its KOReader file hash. Each edition gets a page map in data/pages/, because
@@ -12,8 +11,8 @@ import sqlite3
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
-DATA, WWW = ROOT / "data", ROOT / "www"
+from rules import one_line
+
 PAGE_SECONDS = 15  # a shorter visit is a flip. 10 to 20 gave the same classes on real posts, with 17 to 29 as half of the normal time
 CELLS = 1000
 # The page model: an article's length is its number of lines of text. Measured against KOReader's own layout
@@ -54,7 +53,7 @@ def lines_of(page: str) -> int:
     return round(total)
 
 
-def map_editions(data: Path = DATA, www: Path = WWW) -> None:
+def map_editions(data: Path, www: Path) -> None:
     (data / "pages").mkdir(exist_ok=True)
     for epub in www.glob("editions/[!.]*.epub"):
         out = data / "pages" / f"{partial_md5(epub)}.json"
@@ -91,8 +90,8 @@ def page_maps(data: Path) -> dict[str, list]:
     return {p.stem: json.loads(p.read_text()) for p in data.glob("pages/*.json")}
 
 
-def rows(root: Path, columns: str) -> list[tuple]:
-    """Page visits of KOReader's statistics."""
+def page_visits(root: Path, columns: str) -> list[tuple]:
+    """The rows of KOReader's statistics, oldest first."""
     path = root / "data" / "koreader" / "statistics.sqlite3"
     if not path.exists():
         return []
@@ -109,11 +108,11 @@ def posts(root: Path, since: float = 0) -> dict[str, tuple[float, float]]:
     A feed post or a shared link is one book, so its page numbers give the part directly. Another font size
     gives another number of pages, so the pages become cells. The same post can also be two books."""
     cells, pages, last = {}, {}, {}
-    for title, author, page, total, seconds, at in rows(root, "b.title, b.authors, p.page, p.total_pages, p.duration, p.start_time"):
+    for title, author, page, total, seconds, at in page_visits(root, "b.title, b.authors, p.page, p.total_pages, p.duration, p.start_time"):
         # News Downloader writes no author. A real book has one, so a novel with the title of a post does not count.
         if author not in (None, "", "N/A") or seconds < PAGE_SECONDS or at < since or not 1 <= page <= total:
             continue
-        title = norm(title or "")
+        title = norm(one_line(title or ""))  # as ratings.py stores it
         cells.setdefault(title, set()).update(range((page - 1) * CELLS // total, page * CELLS // total))
         pages.setdefault(title, set()).add((page, total))
         last[title] = at
