@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """The posts that I liked or saved, from Instagram's "Download your information" export (HTML).
 
-The zips stay in ~/paper-instagram: run.sh mounts data/ into the container that fetches web pages. Strangers wrote
-the captions, so they go only to a Claude call that has no tools (interests.py).
+The exports stay in ~/paper-instagram, zipped or not: run.sh mounts data/ into the container that fetches web pages.
+Strangers wrote the captions, so they go only to a Claude call that has no tools (interests.py).
 """
+import os
 import re
 import sys
 import zipfile
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import NamedTuple
+from typing import IO, NamedTuple
 
 EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
 WEIGHT = {"liked": 1, "saved": 3}
-MAX_BYTES = 50_000_000  # of one page in a zip
+MAX_BYTES = 50_000_000  # of one page
 PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.html$")
 
 
@@ -88,40 +89,51 @@ class Page(HTMLParser):
         self.fields = {}
 
 
-def read_zip(path: Path) -> list[Post]:
+def read_page(kind: str, f: IO[bytes]) -> list[Post]:
+    data = f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("a page is too large")
+    page = Page(kind)
+    page.feed(data.decode())
+    if not page.posts:
+        print("instagram: a page has no readable posts", file=sys.stderr)
+    return page.posts
+
+
+def read(path: Path) -> list[Post]:
+    """The posts of a zip, or of one page of an unpacked export."""
     posts = []
-    with zipfile.ZipFile(path) as z:
-        for info in z.infolist():
-            if not (m := PAGE.search(info.filename)):
-                continue
-            with z.open(info) as f:
-                data = f.read(MAX_BYTES + 1)
-            if len(data) > MAX_BYTES:
-                raise ValueError("a page is too large")
-            page = Page(m[1])
-            page.feed(data.decode())
-            if not page.posts:
-                print("instagram: a page has no readable posts", file=sys.stderr)
-            posts += page.posts
+    if m := PAGE.search(str(path)):
+        with path.open("rb") as f:
+            posts = read_page(m[1], f)
+    else:
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                if m := PAGE.search(info.filename):
+                    with z.open(info) as f:
+                        posts += read_page(m[1], f)
     if not posts:
         raise ValueError("no likes or saves in HTML")
     return posts
 
 
-def zips() -> list[Path]:
+def exports() -> list[Path]:
     """An unreadable folder raises: it must not look like an empty one."""
-    try:
-        return sorted(p for p in EXPORTS.iterdir() if p.suffix == ".zip")
-    except FileNotFoundError:
+    def fail(error: OSError):
+        raise error
+
+    if not EXPORTS.exists():
         return []
+    files = [Path(folder, name) for folder, _, names in os.walk(EXPORTS, onerror=fail) for name in names]
+    return sorted(p for p in files if p.suffix == ".zip" or PAGE.search(str(p)))
 
 
 def recent(now: datetime) -> list[Post]:
     """Strongest first, each URL once. Raises when it has no posts because of an unreadable export."""
     found, errors = [], []
-    for path in zips():
+    for path in exports():
         try:
-            found += read_zip(path)
+            found += read(path)
         except Exception as e:  # its text can quote the export
             errors.append(e)
             print(f"instagram: skipped an export, {type(e).__name__}", file=sys.stderr)

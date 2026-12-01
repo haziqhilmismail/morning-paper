@@ -92,6 +92,21 @@ assert len(recent()[0]) == 5 and "a page has no readable posts" in recent()[1]
 for name in "cdef":
     (instagram.EXPORTS / f"{name}.zip").unlink()
 
+# An unpacked export, as Google Drive keeps it, counts the same as its zip.
+before = recent()
+for name in ("a.zip", "b.zip"):
+    with zipfile.ZipFile(instagram.EXPORTS / name) as z:
+        z.extractall(instagram.EXPORTS / "meta-export" / name)
+assert recent() == before
+packed = {p: p.read_bytes() for p in instagram.EXPORTS.glob("*.zip")}
+for p in packed:
+    p.unlink()
+assert recent()[0] == before[0] and not any("comments" in p.name for p in instagram.exports())
+for p in list(instagram.exports()):
+    p.unlink()
+for p, data in packed.items():
+    p.write_bytes(data)
+
 # What a caption sends to the label call.
 post = instagram.Post("https://i.example/1/", "liked", NOW, "", (), "some.owner")
 line = lambda caption, *tags: interests.caption_line(post._replace(caption=caption, hashtags=tags), NOW)
@@ -154,7 +169,7 @@ assert interests.main("save", "instagram") == 1 and interests.current("instagram
 interests.sys.stdin = sys.__stdin__
 
 # No readable zip keeps the labels for now. Posts that are too old, or no zips, remove them.
-before = {p: p.read_bytes() for p in instagram.zips()}
+before = {p: p.read_bytes() for p in instagram.exports()}
 for p in before:
     p.write_text("broken")
 assert not refresh() and labels.exists()
@@ -169,7 +184,7 @@ interests.save("instagram", "Kites and wind")
 assert not refresh() and labels.exists()  # the broken zip can be the new one
 os.chmod(instagram.EXPORTS, 0)
 try:
-    instagram.zips()
+    instagram.exports()
     raise AssertionError("an unreadable folder must raise")
 except PermissionError:
     os.chmod(instagram.EXPORTS, 0o700)
