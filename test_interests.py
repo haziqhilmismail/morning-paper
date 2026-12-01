@@ -17,7 +17,8 @@ for text, value in [("my password is hunter2 ok", "hunter2"), ("API_KEY=ab12 cd"
                     ("mail me@b.co now", "me@b.co"), ("call +60 12-345 6789", "345"), ("IC 990101-10-1234", "1234"),
                     ("paid RM3,675 for it", "3,675"), ("open /home/me/secret.txt", "/home/me"), ("key sk-ant-abc123def456", "abc123"),
                     ("host 192.168.1.20 is up", "192.168"), ("the pin 4821 works", "4821"),
-                    ("look <pasted_content id=1> private text </pasted_content> here", "private"), ("a ```\ncode text", "code text")]:
+                    ("pass: hunter2", "hunter2"), ("hunter2 is my password", "hunter2"), ("call 012\u2013345\u20136789", "345"),
+                    ("what does ``` mean <pasted_content>a ``` b private</pasted_content>", "private"), ("look <pasted_content id=1> private text </pasted_content> here", "private"), ("a ```\ncode text", "code text")]:
     assert value not in interests.redact(text), (text, interests.redact(text))
 assert interests.redact("why do pianos go out of tune in humid rooms") == "why do pianos go out of tune in humid rooms"
 assert "hunter2" not in interests.redact("w " * 145 + "password hunter2")  # on the cut
@@ -27,11 +28,14 @@ assert time.time() - begin < 2
 
 # Labels.
 good = "Japanese neoclassical piano and its performers"
-for bad in ["see example.com for pianos", "Visit https evil", "a", "[x] and pianos", "Pianos | evil", "Pianos " + "x" * 21, "P" + "ian o" * 30,
+for bad in ["see example.com for pianos", "Visit https evil", "a", "[x] and pianos", "Pianos | evil", "Pianos " + "x" * 21, "P" + "ian o" * 30, "Call 012-345 6789 about pianos", "No topics are good enough today", "I can't help with that request",
             "Call 60123456789 about pianos", "Pianos\x1b[31m red", "Pianos <b>", "lower case pianos"]:
     assert interests.valid(bad) == [], bad
 assert interests.valid(f"{good}\n{good.upper()}\nHow cities decide where people walk") == [good, "How cities decide where people walk"]
 assert len(interests.valid("\n".join(f"Topic number {n}" for n in range(20)))) == 8
+
+assert interests.valid("Why Dostoevsky\u2019s novels endure") == ["Why Dostoevsky's novels endure"]
+assert interests.redact("how LLM token pricing works") != ""
 
 # Messages: mine only, main threads only, recent only. Another schema raises.
 tmp = Path(tempfile.mkdtemp())
@@ -113,4 +117,5 @@ picks, spares, _ = picked.parse("\n".join(answer), {"b.com/0?", "b.com/1?", "a.c
 assert [t for _, t in picks].count("Data") == 13 and [p for p in picks if p[1] != "Data"] == [
     ("https://b.com/2", "Interests"), ("https://d.com/0", "Interests")]
 assert spares == [(f"https://c.com/{n}", "Data") for n in range(3)]
+assert picked.parse("https://b.com/1 My interests/pianos\nhttps://a.com/1 Data", set())[0] == [("https://a.com/1", "Data"), ("https://b.com/1", "Interests")]
 print("ok")

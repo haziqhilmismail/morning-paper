@@ -72,22 +72,20 @@ def blocked(found: list[Stored]) -> list[Stored]:
 def section(text: str) -> str:
     """The section of an answer line. An Interests line must not carry its topic to the front page."""
     topic = rules.clean_topic(text)
-    return rules.INTERESTS if topic.lower().split()[:1] == [rules.INTERESTS.lower()] else topic
+    return rules.INTERESTS if re.match(r"(my )?interests?\b", topic, re.I) else topic
 
 
-def limit(items: list[tuple[str, str]], most: int, interests: int) -> list[tuple[str, str]]:
-    """The first ones, with Interests counted apart, so that it cannot push out the other sections."""
-    left, kept = {False: most, True: interests}, []
-    for item in items:
-        kind = rules.is_interests(item[1])
-        if left[kind]:
-            left[kind] -= 1
-            kept.append(item)
-    return kept
+def fill(picks, spares, repeats, most: int, most_spares: int):
+    picks, spares = picks[:most], spares[:most_spares]
+    for _, topic, is_spare in repeats:
+        if not is_spare and len(picks) < most and (spare := rules.take_spare(spares, topic)):
+            picks.append(spare)
+    return picks, spares
 
 
-def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
-    """(picks, spares) as (URL, section), and the repeats. A spare replaces each pick that is a repeat."""
+def parse(answer: str, seen: set[str], resolve=list) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
+    """(picks, spares) as (URL, section), and the repeats. A spare replaces each pick that is a repeat.
+    resolve gives rows their final section. Interests has its own numbers and comes last, so it never leads the paper."""
     picks, spares, repeats, used = [], [], [], set()
     for line in answer.splitlines():
         m = LINE.match(line)
@@ -101,12 +99,11 @@ def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tupl
             repeats.append((url, topic, bool(m[1])))
         else:
             (spares if m[1] else picks).append((url, topic))
-    picks, spares = limit(picks, MAX_PICKS, INTERESTS_PICKS), limit(spares, MAX_SPARES, INTERESTS_SPARES)
-    for _, topic, is_spare in repeats:
-        room = len(limit([*picks, ("", topic)], MAX_PICKS, INTERESTS_PICKS)) > len(picks)
-        if not is_spare and room and (spare := rules.take_spare(spares, topic)):
-            picks.append(spare)
-    return picks, spares, [url for url, _, _ in repeats]
+    rows, chosen = (resolve(picks), resolve(spares), repeats), []
+    for interests, *most in ((False, MAX_PICKS, MAX_SPARES), (True, INTERESTS_PICKS, INTERESTS_SPARES)):
+        chosen.append(fill(*([r for r in part if rules.is_interests(r[1]) == interests] for part in rows), *most))
+    (picks, spares), (more_picks, more_spares) = chosen
+    return picks + more_picks, spares + more_spares, [url for url, _, _ in repeats]
 
 
 def again(picks: list[tuple[str, str]], found: list[Stored]) -> list[tuple[str, str]]:
@@ -127,8 +124,7 @@ def again(picks: list[tuple[str, str]], found: list[Stored]) -> list[tuple[str, 
 
 def save(answer: str) -> bool:
     found = stored(time.time() - URL_DAYS * 86400)
-    picks, spares, repeats = parse(answer, {key(a.url) for a in blocked(found)})
-    picks, spares = again(picks, found), again(spares, found)
+    picks, spares, repeats = parse(answer, {key(a.url) for a in blocked(found)}, lambda rows: again(rows, found))
     for url in repeats:
         print(f"already picked: {rules.one_line(url)}", file=sys.stderr)
     run = int(time.time())

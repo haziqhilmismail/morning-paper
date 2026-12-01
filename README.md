@@ -145,8 +145,8 @@ If you use T3 Code, the paper can get 1 or 2 extra articles on things you've bee
 
 Your chats never go to the Claude call that picks the articles. That call opens web pages, and a page could try to talk it into sending text somewhere. So the work is split in two:
 
-1. `interests.py make` reads the last 14 days of T3 Code's database on that machine, read-only. It keeps only messages you typed yourself, in main threads, and at most the newest 1,500. It cuts out what looks like secrets, links, addresses, amounts or phone numbers, shortens each message to 300 characters, and sends them to a Claude call without tools, settings or saved sessions. Claude answers with 5 to 8 topics such as "How tides shaped old harbor towns". It's told to leave out people, employers, health, money, dating and the places you go.
-2. The code checks each topic (length, plain letters, no links) and drops the rest. `curate.sh` gives the topics, and nothing else from your chats, to the call with web access. That call also runs with `--safe-mode`, so the web pages it reads never share a context with your `CLAUDE.md` or Claude's memory.
+1. `interests.py make` reads the last 14 days of T3 Code's database on that machine, read-only. It keeps only messages you typed yourself, in main threads, and at most the newest 1,500. It drops messages that mention a password or a key, cuts out pasted text, code, links, email addresses and long numbers, shortens each message to 300 characters, and sends them to a Claude call without tools, settings or saved sessions. Claude answers with 5 to 8 topics such as "How tides shaped old harbor towns". It's told to leave out people, employers, health, money, dating and the places you go.
+2. The code checks each topic (length, plain letters, no links, at most 4 digits, not a sentence about you) and drops the rest. `curate.sh` gives the topics, and nothing else from your chats, to the call with web access. That call also runs with `--safe-mode`, so the web pages it reads never share a context with your `CLAUDE.md` or Claude's memory.
 
 Claude can still misjudge a topic, so look at them now and then: `cat data/interests/*.txt`. The topics do end up in web searches. To veto one, copy `interests-block.txt.example` to `interests-block.txt` and add a word from it. Any topic with that word is dropped at the next build. The check is literal, so "piano" won't stop a topic about pianists (use "pian").
 
@@ -162,6 +162,8 @@ To repeat it daily, copy `interests-push.service` and `interests-push.timer` to 
 
 T3 Code can change its database at any time. If it does, or if Claude fails, `interests.py` prints only the type of the error and keeps the older topics until they're 7 days old. After that the paper comes out without the section.
 
+The section name Interests is reserved, also when this is off. If your own topics use it, rename them.
+
 Run `python3 test_interests.py` after you change any of this.
 
 The `paper-web` container serves `www/` behind a password. One News Downloader sync in KOReader gets the new edition, your feeds and the links that you shared.
@@ -174,7 +176,7 @@ The `paper-web` container serves `www/` behind a password. One News Downloader s
 
 - A Linux server with Docker, Docker Compose, `git`, `python3` and `flock`. `sqlite3` is optional. It reads your KOReader reading statistics.
 - An e-reader with [KOReader](https://koreader.rocks): a Kindle, a Kobo or another reader that KOReader supports.
-- The [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code), recent enough to have `--safe-mode` (2.1.296 works), and a Claude subscription, for the curation. Without it, the paper is empty.
+- The [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code), recent enough to have `--safe-mode` (2.1.296 works) and logged in with a token or `claude login`, because `curate.sh` ignores your Claude settings, and a Claude subscription, for the curation. Without it, the paper is empty.
 - A way for the reader to reach the server, for example a reverse proxy with HTTPS or a Tailscale network. `paper-web` listens only on `127.0.0.1:8092`.
 - Optional: a Telegram bot, to send article links from your phone to the e-reader.
 
