@@ -148,9 +148,12 @@ def ask(instructions: str, lines: list[str]) -> str:
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_OAUTH_TOKEN" or v}
     env["PATH"] = f"{Path.home()}/.local/bin:{env.get('PATH', '')}"
     if box := env.get("CLAUDE_CONTAINER"):
-        claude = ["docker", "exec", "-i", "-w", "/tmp", "-e", "CLAUDE_CODE_OAUTH_TOKEN", box, *claude]
+        account = ["-e", "CLAUDE_CONFIG_DIR=/tmp/paper-claude"] if "CLAUDE_CODE_OAUTH_TOKEN" in env else []
+        claude = ["docker", "exec", "-i", "-w", "/tmp", "-e", "CLAUDE_CODE_OAUTH_TOKEN", *account, box, *claude]
     # stderr could quote the input.
     with tempfile.TemporaryDirectory() as empty:
+        if not box and "CLAUDE_CODE_OAUTH_TOKEN" in env:  # without the account's email in the context, as in curate.sh
+            env["CLAUDE_CONFIG_DIR"] = empty
         return subprocess.run(claude, input="\n".join(lines), text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                               env=env, cwd=empty, check=True, timeout=200).stdout
 
@@ -165,6 +168,11 @@ def save(name: str, text: str) -> bool:
     tmp.write_text("".join(f"{x}\n" for x in labels))
     tmp.replace(LABELS / f"{name}.txt")
     return True
+
+
+def unblocked(labels) -> list[str]:
+    blocked = [b.strip().lower() for b in rules.read_lines(ROOT / "interests-block.txt") if b.strip() and not b.startswith("#")]
+    return [x for x in labels if not any(b in x.lower() for b in blocked)]
 
 
 def caption_line(post: instagram.Post, now: datetime) -> str:
@@ -231,12 +239,10 @@ def source() -> str:
 
 def current(name: str) -> list[str]:
     """The labels that the curation gets: the machines take turns, and a blocked word drops its label."""
-    blocked = [b.strip().lower() for b in rules.read_lines(ROOT / "interests-block.txt") if b.strip() and not b.startswith("#")]
     files = [p for p in sorted(LABELS.glob("[!.]*.txt")) if name and (p.stem == INSTAGRAM_SOURCE) == (name == INSTAGRAM_SOURCE)]
     fresh = [p for p in files if time.time() - p.stat().st_mtime < LABEL_DAYS * 86400]
     turns = zip_longest(*(valid(p.read_text()) for p in fresh), fillvalue="")
-    found = dict.fromkeys(x for turn in turns for x in turn if x)
-    return [x for x in found if not any(b in x.lower() for b in blocked)]
+    return unblocked(dict.fromkeys(x for turn in turns for x in turn if x))
 
 
 def main(command: str, *args: str) -> int:

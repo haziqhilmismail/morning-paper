@@ -41,10 +41,17 @@ def origin(article: dict) -> str:
     return article.get("origin") or {"Feed": "feed", "Shared link": "shared"}.get(article["section"], "paper")
 
 
+def public(article: dict) -> bool:
+    """The paper or a feed has or had it. Articles that were stored before this was, have only their origin."""
+    return article.get("public") or origin(article) != "shared"
+
+
 def combine(before: dict | None, article: dict) -> dict:
-    """One article from two places. A paper copy must not replace the title that a post has on the e-reader."""
+    """One article from two places. A paper copy must not replace the title that a post has on the e-reader.
+    It is public when one of the places is the paper or a feed."""
     first = min(article, before or article, key=lambda a: ORIGINS.index(origin(a)))
-    return {**article, "title": first["title"], "source": first["source"], "origin": origin(first)}
+    return {**article, "title": first["title"], "source": first["source"], "origin": origin(first),
+            "public": public(article) or public(before or article)}
 
 
 def published(root: Path) -> dict[str, dict]:
@@ -131,7 +138,8 @@ def ereader_taps(root: Path, seen: dict):
     for url, tap in items:
         try:
             value, at = tap["r"], float(tap["at"])
-            if seen.get(url) != [value, at]:
+            # A value that is not known yet is not seen either: a later version can know it.
+            if value in VALUES and seen.get(url) != [value, at]:
                 seen[url] = [value, at]
                 yield url, value, min(at + skew, stat.st_mtime)
         except (ValueError, KeyError, TypeError):

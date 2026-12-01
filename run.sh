@@ -38,8 +38,17 @@ py() {
 }
 
 : > data/spares.txt
+: > data/missing.txt
 python3 feeds.py || echo "some feeds failed"
 ./curate.sh || echo "curation failed or had only repeats; building from the existing queue"
+
+# A pick that fails its fetch gets one more Claude call. It stays in the queue until that gives an article, so after
+# any problem here the build fetches it again and takes a spare.
+py /frontpage.py check || echo "picks not checked before the build"
+# systemd stops the run at 45 minutes. A call that starts in the first 25 ends by 34, so the build has 11.
+if [ -s data/missing.txt ] && [ "$SECONDS" -lt 1500 ]; then
+  ./curate.sh retry || echo "retry failed"
+fi
 
 # After the curation, for the newest taps. A failure leaves the file of an earlier day, which hides nothing.
 python3 hidden.py || echo "no articles hidden"

@@ -132,6 +132,15 @@ def topic_of(topics: dict[str, tuple[str, int, int]], url: str) -> str:
     return topics.get(url, ("", 0, 0))[0]
 
 
+# data/missing.txt: the places of this run without an article, as (URL that failed, section, why).
+def load_missing(data: Path) -> list[tuple[str, str, str]]:
+    return [tuple(line.split("\t")) for line in read_lines(data / "missing.txt")]
+
+
+def save_missing(data: Path, rows: list[tuple[str, str, str]]) -> None:
+    (data / "missing.txt").write_text("".join(f"{url}\t{topic}\t{why}\n" for url, topic, why in rows))
+
+
 if __name__ == "__main__":
     assert gated("<p>This post is for members. <b>Join</b>&nbsp;to keep reading.</p>")
     assert not gated("<p>Sign up for a paid membership to watch the interview.</p>")

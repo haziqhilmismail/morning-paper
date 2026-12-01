@@ -9,7 +9,7 @@ Articles stored after the newest edition came out, and articles of today that th
 new and come first. The others follow in the contents under their own heading, and the front page has
 only a link to them.
 If this page fails, upstream's own front page goes in the EPUB.
-Usage: frontpage.py [upstream build arguments]. run.sh runs it in the morning-paper image,
+Usage: frontpage.py check, to fetch the picks without a build, or frontpage.py [upstream build arguments]. run.sh runs it in the morning-paper image,
 where upstream is at /app.
 """
 import html
@@ -17,6 +17,7 @@ import importlib.util
 import io
 import json
 import re
+import socket
 import sys
 import textwrap
 import urllib.request
@@ -346,7 +347,10 @@ def main() -> int:
     spec = importlib.util.spec_from_file_location("kobo_digest_build", "/app/scripts/kobo-digest-build.py")
     kdb = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kdb)
+    socket.getaddrinfo = fetch.public_only(socket.getaddrinfo)
     again = fetch.patch(kdb, rules.Sections.load(SECTIONS))
+    if sys.argv[1:] == ["check"]:
+        return fetch.check(kdb) or 0
     build_epub, cover = kdb.build_epub, kdb.generate_cover
     image_front_page, write_epub = kdb.build_front_page, kdb.epub.write_epub
 
