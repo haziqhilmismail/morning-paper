@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 TITLE_DAYS, URL_DAYS = 14, 90
 MAX_PICKS, MAX_SPARES = 13, 3
+INTERESTS_PICKS, INTERESTS_SPARES = 2, 1  # in addition
 TRACKING = re.compile(r"utm_|fbclid$|gclid$")
 # Claude can add a list number or Markdown.
 LINE = re.compile(r"""^[\s\d.)*`-]*(SPARE\b[\s\d.):*`-]*)?(https://[^\s<>()"]+)\s*(.*)$""")
@@ -68,6 +69,23 @@ def blocked(found: list[Stored]) -> list[Stored]:
     return [a for a in found if not (a.in_paper and a.today)]
 
 
+def section(text: str) -> str:
+    """The section of an answer line. An Interests line must not carry its topic to the front page."""
+    topic = rules.clean_topic(text)
+    return rules.INTERESTS if topic.lower().split()[:1] == [rules.INTERESTS.lower()] else topic
+
+
+def limit(items: list[tuple[str, str]], most: int, interests: int) -> list[tuple[str, str]]:
+    """The first ones, with Interests counted apart, so that it cannot push out the other sections."""
+    left, kept = {False: most, True: interests}, []
+    for item in items:
+        kind = rules.is_interests(item[1])
+        if left[kind]:
+            left[kind] -= 1
+            kept.append(item)
+    return kept
+
+
 def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[str]]:
     """(picks, spares) as (URL, section), and the repeats. A spare replaces each pick that is a repeat."""
     picks, spares, repeats, used = [], [], [], set()
@@ -75,7 +93,7 @@ def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tupl
         m = LINE.match(line)
         if not m or BAD_HOST.match(m[2]):
             continue
-        url, topic = re.sub(r"[.,;*`]+$", "", m[2]), rules.clean_topic(m[3])
+        url, topic = re.sub(r"[.,;*`]+$", "", m[2]), section(m[3])
         if key(url) in used:
             continue
         used.add(key(url))
@@ -83,9 +101,10 @@ def parse(answer: str, seen: set[str]) -> tuple[list[tuple[str, str]], list[tupl
             repeats.append((url, topic, bool(m[1])))
         else:
             (spares if m[1] else picks).append((url, topic))
-    picks, spares = picks[:MAX_PICKS], spares[:MAX_SPARES]
+    picks, spares = limit(picks, MAX_PICKS, INTERESTS_PICKS), limit(spares, MAX_SPARES, INTERESTS_SPARES)
     for _, topic, is_spare in repeats:
-        if not is_spare and len(picks) < MAX_PICKS and (spare := rules.take_spare(spares, topic)):
+        room = len(limit([*picks, ("", topic)], MAX_PICKS, INTERESTS_PICKS)) > len(picks)
+        if not is_spare and room and (spare := rules.take_spare(spares, topic)):
             picks.append(spare)
     return picks, spares, [url for url, _, _ in repeats]
 

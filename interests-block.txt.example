@@ -1,0 +1,2 @@
+# Topics that Interests never uses, one word or phrase per line. A topic that contains it is dropped.
+# "art" also drops "Martial arts". The topics themselves are in data/interests/, one file per machine.

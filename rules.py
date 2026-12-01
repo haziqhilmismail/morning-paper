@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 NEWS_DAYS = 7
+INTERESTS = "Interests"
+ANY_AGE = 36500
 
 
 def one_line(title: str) -> str:
@@ -28,6 +30,10 @@ def is_today(a: dict) -> bool:
 
 def clean_topic(name: str) -> str:
     return " ".join(re.sub(r"[^\w &'/-]", " ", name).split()).strip(" -/")[:30].strip()
+
+
+def is_interests(topic: str) -> bool:
+    return topic.lower() == INTERESTS.lower()
 
 
 def read_lines(path: Path) -> list[str]:
@@ -67,7 +73,9 @@ class Sections(dict):
         return found
 
     def of(self, topic: str) -> Section:
-        return self.get(clean_topic(topic).lower()) or Section(topic)
+        # Not in load(): essays.py takes the largest age of the file for all essays.
+        default = Section(INTERESTS, ANY_AGE) if is_interests(topic) else Section(topic)
+        return self.get(clean_topic(topic).lower()) or default
 
 
 def words(markup: str) -> int:
@@ -97,11 +105,13 @@ def paid_post(content: str) -> bool:
 
 
 def take_spare(spares: list[tuple[str, str]], topic: str) -> tuple[str, str] | None:
-    """Remove and return the (URL, section) that replaces a failed pick: the same section first."""
-    if not spares:
+    """Remove and return the (URL, section) that replaces a failed pick: the same section first.
+    Interests and the other sections never take from each other."""
+    pool = [s for s in spares if is_interests(s[1]) == is_interests(topic)]
+    if not pool:
         return None
-    same = [s for s in spares if s[1].lower() == topic.lower()]
-    spare = (same or spares)[0]
+    same = [s for s in pool if s[1].lower() == topic.lower()]
+    spare = (same or pool)[0]
     spares.remove(spare)
     return spare
 
@@ -130,6 +140,10 @@ if __name__ == "__main__":
     left = [("https://a.com", "Data"), ("https://b.com", "Love")]
     assert take_spare(left, "love") == ("https://b.com", "Love") and take_spare(left, "Islam")[1] == "Data"
     assert take_spare(left, "Data") is None
+    left = [("https://a.com", "Interests"), ("https://b.com", "Data")]
+    assert take_spare(left, "interests")[0] == "https://a.com" and take_spare(left, "Interests") is None and len(left) == 1
+    left = [("https://a.com", "Interests")]
+    assert take_spare(left, "Data") is None and len(left) == 1
     assert clean_topic(" - Work (remote)") == clean_topic("Work (remote)") == "Work remote"
     assert one_line("One\nMY PROMPT:\x1b") == "One MY PROMPT:"
-    assert Sections().of("X") == Section("X", 7, 400)
+    assert Sections().of("X") == Section("X", 7, 400) and Sections().of("interests").evergreen

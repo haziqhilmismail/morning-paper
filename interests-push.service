@@ -1,0 +1,9 @@
+[Unit]
+Description=Send topic labels from the T3 Code chats of this machine to the morning paper server
+
+[Service]
+Type=oneshot
+TimeoutStartSec=10min
+# Change these for your machine: the SSH name of the server, and the name for this machine.
+Environment=PAPER_SSH=tower PAPER_MACHINE=wsl
+ExecStart=/bin/bash -o pipefail -c '%h/morning-paper/interests.py make | ssh -o BatchMode=yes -o ConnectTimeout=20 "$PAPER_SSH" morning-paper/interests.py save "$PAPER_MACHINE"'

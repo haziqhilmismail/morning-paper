@@ -117,7 +117,7 @@ Each run does these steps:
 
 1. `feeds.py` downloads the feeds in `feeds.txt` to `www/feeds/1.xml` to `www/feeds/6.xml`. It removes paid posts: Substack previews, and posts where the publisher put its own paywall in the text.
 2. `curate.sh` sends your topics, a list of new essays (`essays.py`) and what you read in the last 30 days (`reading.py`) to the Claude CLI. Your topics set how many articles you get, and Claude adds 2 that are like your reading. It picks essays from the list first and searches the web for the rest. It also gets the titles and URLs of earlier picks (14 days, or 90 for essays), and it's told not to give the same article, story or argument again unless something major has changed. If an old URL comes back anyway, `picked.py` drops it. Articles from the same day (in `PAPER_TZ`) don't count. Run `/now` again and Claude can pick them once more, so you still get a full edition. Only the ones that failed the checks today stay out.
-3. Claude returns each URL with a section name, for example `Malaysia`, most important first, plus 3 spares. `picked.py` writes the URLs to `data/queue.txt`, the spares to `data/spares.txt`, and the sections and the order to `data/topics.tsv`.
+3. Claude returns each URL with a section name, for example `Malaysia`, most important first, plus 3 spares (and 1 more for Interests, which can't replace anything else). `picked.py` writes the URLs to `data/queue.txt`, the spares to `data/spares.txt`, and the sections and the order to `data/topics.tsv`.
 4. The upstream build fetches each URL, extracts the text, and makes an EPUB. `fetch.py` checks each article as it arrives. If one can't be fetched, or is too short, too old or behind a paywall, a spare takes its place. The limits come from `sections.txt`. A page counts as paid when it says so (`isAccessibleForFree`), or when its text asks you to join or log in to keep reading. Articles leave the paper 7 days after publication, and essays 7 days after they arrive. `frontpage.py` runs this build and gives it a text front page in black, in place of the upstream front page of images with gray text. The lead story is the one that Claude put first in the newest curation. The other stories are in sections, and a story without a section goes into **More reads**. Only new articles get a place there, and a new article is one fetched after the newest edition in `www/editions/` came out. An article from earlier today that this run picked again is new too, so a second run on the same day has a complete front page. They come first in the contents and in the reading order. Other articles you already got this week, including any from today that weren't picked again, stay in the paper after them, marked **Earlier this week**, until you rate or finish them. After the front page, `week.py` adds **This week**: every article in the edition, one per row, with a small photo, a short description, the section, the site, the date and the reading time. The contents list the front page, **This week** and the new articles. The earlier ones sit folded under the last of these, because KOReader takes its chapter titles and page counts from the contents. If **This week** can't be built, they get their own heading in the contents instead. If nothing is new, the front page says so and shows the earlier stories. Each article ends with its top 3 reader comments, under their own heading, and the Like and Dislike links. Upstream's list of the other articles is taken out. `comments.py` gets them from the Substack API (most liked first) or from a WordPress page (in page order), and leaves them out on any other site. The photos are grayscale and show the full image, with no crop. If the text front page fails, the EPUB gets the upstream front page.
 5. `run.sh` copies the EPUB to `www/editions/` and writes `www/feeds/paper.xml`, a feed of the 7 newest editions.
 6. `reader.py` turns each edition into web pages in `www/read/`, for a phone browser.
@@ -139,6 +139,31 @@ An article always stays until you rate it if it shares its title with another st
 
 With fewer than 5 ratings, they only break ties. From 5 on, a writer or site with 2 more dislikes than likes gets at most one article, and Claude is told to keep some sites you've never rated in the mix. At 4 more dislikes than likes, it gets none, whatever the total. Your topics and their numbers in `my-prompt.txt` always come first. If you never rate anything, the prompt doesn't change.
 
+### Interests from your chats (optional)
+
+If you use T3 Code, the paper can get 1 or 2 extra articles on things you've been curious about in your chats. They get the section name **Interests**, they have no age limit, and they come on top of the usual 13. Claude looks for essays, reported features and explainers by a named writer, and gives none on a day when it finds nothing good. This is off until you turn it on.
+
+Your chats never go to the Claude call that picks the articles. That call opens web pages, and a page could try to talk it into sending text somewhere. So the work is split in two:
+
+1. `interests.py make` reads the last 14 days of T3 Code's database on that machine, read-only. It keeps only messages you typed yourself, in main threads, and at most the newest 1,500. It cuts out what looks like secrets, links, addresses, amounts or phone numbers, shortens each message to 300 characters, and sends them to a Claude call without tools, settings or saved sessions. Claude answers with 5 to 8 topics such as "How tides shaped old harbor towns". It's told to leave out people, employers, health, money, dating and the places you go.
+2. The code checks each topic (length, plain letters, no links) and drops the rest. `curate.sh` gives the topics, and nothing else from your chats, to the call with web access. That call also runs with `--safe-mode`, so the web pages it reads never share a context with your `CLAUDE.md` or Claude's memory.
+
+Claude can still misjudge a topic, so look at them now and then: `cat data/interests/*.txt`. The topics do end up in web searches. To veto one, copy `interests-block.txt.example` to `interests-block.txt` and add a word from it. Any topic with that word is dropped at the next build. The check is literal, so "piano" won't stop a topic about pianists (use "pian").
+
+To turn it on, set `CHAT_INTERESTS=on` in `.env`. If the server has T3 Code too, the first build of each day makes fresh topics from its chats.
+
+Another machine can send its own topics over SSH. Only the topics cross the network, and they count for 7 days, so the machine can be off when the paper is built. On that machine, clone this repository, then run this once by hand (change `tower` and `wsl`):
+
+```sh
+./interests.py make | ssh tower morning-paper/interests.py save wsl
+```
+
+To repeat it daily, copy `interests-push.service` and `interests-push.timer` to `~/.config/systemd/user/`. The service expects the clone in `~/morning-paper` and a key that logs in without a password. Edit the two names in it, then run `systemctl --user daemon-reload && systemctl --user enable --now interests-push.timer`.
+
+T3 Code can change its database at any time. If it does, or if Claude fails, `interests.py` prints only the type of the error and keeps the older topics until they're 7 days old. After that the paper comes out without the section.
+
+Run `python3 test_interests.py` after you change any of this.
+
 The `paper-web` container serves `www/` behind a password. One News Downloader sync in KOReader gets the new edition, your feeds and the links that you shared.
 
 ### What is this project and what is upstream
@@ -149,7 +174,7 @@ The `paper-web` container serves `www/` behind a password. One News Downloader s
 
 - A Linux server with Docker, Docker Compose, `git`, `python3` and `flock`. `sqlite3` is optional. It reads your KOReader reading statistics.
 - An e-reader with [KOReader](https://koreader.rocks): a Kindle, a Kobo or another reader that KOReader supports.
-- The [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) and a Claude subscription, for the curation. Without it, the paper is empty.
+- The [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code), recent enough to have `--safe-mode` (2.1.296 works), and a Claude subscription, for the curation. Without it, the paper is empty.
 - A way for the reader to reach the server, for example a reverse proxy with HTTPS or a Tailscale network. `paper-web` listens only on `127.0.0.1:8092`.
 - Optional: a Telegram bot, to send article links from your phone to the e-reader.
 
@@ -317,8 +342,9 @@ To go back to an older commit, stop the timer first, or the next tick moves you 
 | `PAPER_URL` | `run.sh` | The address where the e-reader reaches `paper-web`, for example `https://paper.example.com`. The Morning Paper feed needs full URLs. |
 | `PAPER_TZ` | `run.sh`, `curate.sh` | IANA time zone for the masthead date and the 7-day window. The default is `UTC`. |
 | `READING_SINCE` | `curate.sh` | Optional. The curation counts reading only from this date (`YYYY-MM-DD`). Use it when the reader had an earlier owner. |
-| `CLAUDE_CODE_OAUTH_TOKEN` | `curate.sh` | The token for the Claude CLI. |
-| `CLAUDE_CONTAINER` | `curate.sh` | The name of a running container that has the Claude CLI. If it is empty, `curate.sh` runs `claude` on the host. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `curate.sh`, `interests.py` | The token for the Claude CLI. |
+| `CLAUDE_CONTAINER` | `curate.sh`, `interests.py` | The name of a running container that has the Claude CLI. If it is empty, `curate.sh` runs `claude` on the host. |
+| `CHAT_INTERESTS` | `curate.sh` | Optional. `on` adds the Interests section, with topics from your T3 Code chats. |
 | `PAPER_BOT_TOKEN` | `bot.py` | The Telegram bot token. |
 | `PAPER_BOT_CHAT_ID` | `bot.py` | The only chat that the bot answers. |
 
@@ -330,6 +356,7 @@ To go back to an older commit, stop the timer first, or the next tick moves you 
 | `feeds.txt` | No, copy the `.example` | Up to 6 feeds, one `name url` line each. Line N goes to `www/feeds/N.xml`. |
 | `essays.txt` | No, copy the `.example` | RSS feeds of essay writers, one `name url` line each. Claude picks from their new posts. `run.sh` copies the example when the file is missing. |
 | `sections.txt` | No, copy the `.example` | The maximum age and the minimum length of an article for each section. `run.sh` copies the example when the file is missing. |
+| `interests-block.txt` | No, optional | Words that a topic from your chats must not contain. |
 | `config.json` | No, copy the `.example` | Settings for the upstream build. See the [upstream README](https://github.com/jstriblet/kobo-morning-paper#readme). |
 | `Caddyfile` | No, copy the `.example` | The web server: the password hash, the WebDAV route and the static files. |
 | `koreader/feed_config.lua` | No, copy the `.example` | The News Downloader feed list for the reader. |
