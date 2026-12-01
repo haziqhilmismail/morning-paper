@@ -1,5 +1,8 @@
-"""Fetch the picks for frontpage.py: each pick that fails is replaced by a spare in the same build."""
+"""Fetch the picks for frontpage.py. check() runs before the build and lists the picks that fail, for one more Claude
+call. In the build, each pick that fails is replaced by a spare."""
+import ipaddress
 import json
+import socket
 import time
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -22,6 +25,37 @@ def problem(a: dict, section: rules.Section) -> str:
     if a["published"][:10] < (date.today() - timedelta(days=section.max_age)).isoformat():
         return f"too old ({a['published'][:10]})"
     return ""
+
+
+def is_public(address: str) -> bool:
+    """Not private, loopback, link-local, Tailscale (100.64.0.0/10) or another address that is not on the internet."""
+    ip = ipaddress.ip_address(address.split("%")[0])
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    # is_global is true for NAT64 and other IPv6 forms that carry a private IPv4 address. The internet is 2000::/3.
+    return ip.is_global and not ip.is_multicast and (ip.version == 4 or int(ip) >> 125 == 1)
+
+
+def public_only(lookup):
+    """A socket.getaddrinfo that refuses the hosts of the home network. All connections of this process ask it, so it
+    covers redirects, photos and comments, and the address that it checks is the address of the connection."""
+    def getaddrinfo(host, *args, **kwargs):
+        found = lookup(host, *args, **kwargs)
+        name = host.decode() if isinstance(host, bytes) else host or ""
+        if "." not in name.rstrip(".") and ":" not in name or not all(is_public(f[4][0]) for f in found):
+            raise socket.gaierror(socket.EAI_FAIL, f"not a public host: {name}")
+        return found
+    return getaddrinfo
+
+
+def check(kdb) -> None:
+    """Fetch the queue before the build, and write the picks that fail to missing.txt. The build finds the others
+    already stored."""
+    _, failed = kdb.store_new(kdb.read_queue(), use_spares=False)
+    topics = rules.load_topics(kdb.BASE / "topics.tsv")
+    # A URL without a section is not from the curation, so the call does not get it.
+    # Only the kind of failure: the rest can have the target of a redirect, which is text from the site.
+    rules.save_missing(kdb.BASE, rules.load_missing(kdb.BASE)
+                       + [(u, rules.topic_of(topics, u), why.split(" (")[0]) for u, why in failed if u in topics])
 
 
 def patch(kdb, sections: rules.Sections) -> set[str]:
@@ -52,8 +86,8 @@ def patch(kdb, sections: rules.Sections) -> set[str]:
             time.sleep(RETRY_PAUSE)
             return kdb.extract_article(url)
 
-    def store(urls):
-        spares = [(u, rules.topic_of(topics, u)) for u in rules.read_lines(kdb.BASE / "spares.txt")]
+    def store(urls, use_spares=True):
+        spares = [(u, rules.topic_of(topics, u)) for u in rules.read_lines(kdb.BASE / "spares.txt")] if use_spares else []
         pinned = set(rules.read_lines(kdb.BASE / "pinned.txt"))
         rejected = kdb.BASE / "rejected"
         rejected.mkdir(exist_ok=True)
@@ -90,7 +124,7 @@ def patch(kdb, sections: rules.Sections) -> set[str]:
             else:
                 failed.append((url, why))
                 spare = rules.take_spare(spares, section_of(url).name)
-                kdb.log(f"{why}: {url}" + (f" -> spare {spare[0]}" if spare else " (no spare left)"))
+                kdb.log(f"{why}: {url}" + (f" -> spare {spare[0]}" if spare else " (no spare)"))
                 if spare:
                     todo.append(spare[0])
             if todo:
