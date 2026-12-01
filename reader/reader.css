@@ -207,7 +207,8 @@ a.tapped { text-decoration: underline 3px var(--accent); text-underline-offset: 
 /* Like and dislike (progress.js) */
 .rate { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2rem 0 1rem; font: 15px/1.4 var(--ui); color: var(--muted); }
 .rate button {
-	min-height: 44px;
+	min-height: 48px;
+	min-width: 88px;
 	padding: 0 20px;
 	border: 1px solid var(--line);
 	border-radius: 10px;

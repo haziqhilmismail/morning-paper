@@ -21,7 +21,7 @@
 		navigator.sendBeacon(new URL(`log?${q}`, base));
 	}
 
-	// Likes and dislikes stay in their own key, read again for each change: a page that the browser keeps in memory
+	// Ratings stay in their own key, read again for each change: a page that the browser keeps in memory
 	// would write old values over new ones. A rating is sent when the server answers 204, else it waits here.
 	const RATINGS = "paper-ratings";
 	let memory = {};
@@ -46,18 +46,21 @@
 	addEventListener("pageshow", flush);
 	addEventListener("visibilitychange", () => { if (!document.hidden) flush(); });
 
-	// The article ends with two paper:// links, which KOReader uses. Here they become buttons.
+	// The article ends with paper:// links, which KOReader uses. Here they become buttons.
+	// A rating from before Bad, Good and Great is a like or a dislike.
+	const RATES = [["bad", "Bad", "dislike"], ["good", "Good", "like"], ["great", "Great"]];
 	function rateButtons(box) {
 		const url = new URLSearchParams(box.querySelector("a").getAttribute("href").split("?")[1]).get("u");
 		const status = document.createElement("span");
 		status.setAttribute("role", "status");
-		const buttons = ["like", "dislike"].map((value) => {
+		const buttons = RATES.map(([value, name, old]) => {
 			const b = document.createElement("button");
 			b.type = "button";
-			b.textContent = value === "like" ? "Like" : "Dislike";
+			b.textContent = name;
+			b.mine = () => { const r = ratings()[url]?.r; return r === value || (!!old && r === old); };
 			b.addEventListener("click", () => {
 				const all = ratings();
-				keep({ ...all, [url]: { r: all[url]?.r === value ? "none" : value, at: Date.now() / 1000 } });
+				keep({ ...all, [url]: { r: b.mine() ? "none" : value, at: Date.now() / 1000 } });
 				show();
 				flush();
 			});
@@ -65,8 +68,7 @@
 		});
 		const show = () => {
 			const mine = ratings()[url];
-			buttons[0].setAttribute("aria-pressed", mine?.r === "like");
-			buttons[1].setAttribute("aria-pressed", mine?.r === "dislike");
+			for (const b of buttons) b.setAttribute("aria-pressed", b.mine());
 			status.textContent = !mine ? "" : !mine.sent ? "Saved here, not sent yet" : mine.r === "none" ? "Rating removed" : "Saved";
 		};
 		box.removeAttribute("style");

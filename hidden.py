@@ -6,7 +6,6 @@ article leaves the paper before the next day. Any problem hides less, and never 
 The stored articles stay, so the picks, the ratings and MY READING do not change.
 """
 import json
-import sqlite3
 import sys
 from collections import Counter
 from datetime import datetime
@@ -27,10 +26,8 @@ PHONE_IDLE = 60  # progress.js counts this many seconds after the last touch
 HEADER_LINES = 3
 
 
-def earlier_articles(root: Path) -> list[dict]:
-    """The articles of earlier days that an edition had. A title that two articles share is "": the reading
-    statistics cannot tell them apart."""
-    last = max((p.stat().st_mtime for p in root.glob("www/editions/[!.]*.epub")), default=0)
+def stored_articles(root: Path) -> list[dict]:
+    """A title that two articles share is "": the reading statistics cannot tell them apart."""
     found, broken = [], False
     for path in root.glob("data/articles/*.json"):
         try:
@@ -44,34 +41,51 @@ def earlier_articles(root: Path) -> list[dict]:
             broken = True
     titles = Counter(a["title"] for a in found)
     return [a | {"title": a["title"] if titles[a["title"]] == 1 and not broken else ""}
-            for a in found if not a["today"] and a["since"] <= last]
+            for a in found]
+
+
+def earlier_articles(root: Path) -> list[dict]:
+    """The articles of earlier days that an edition had."""
+    last = max((p.stat().st_mtime for p in root.glob("www/editions/[!.]*.epub")), default=0)
+    return [a for a in stored_articles(root) if not a["today"] and a["since"] <= last]
+
+
+def readable(articles: list[dict]) -> dict[str, dict]:
+    return {a["title"]: a for a in articles if a["title"] and a["need"]}
 
 
 def rated_urls(root: Path, articles: list[dict]) -> set[str]:
-    """Liked or disliked: both mean that I read it."""
+    """Any rating means that I read it."""
     taps = ratings.update(root)["ratings"]
-    return {a["url"] for a in articles if taps.get(key(a["url"]), {}).get("r") in ("like", "dislike")}
+    return {a["url"] for a in articles if taps.get(key(a["url"]), {}).get("r") in ratings.RATED}
 
 
-def phone_read(root: Path, articles: dict[str, dict]) -> set[str]:
-    """Titles that the phone showed to the end of the text, for long enough without the idle time."""
-    seconds, ended = Counter(), set()
+def phone_visits(root: Path, articles: dict[str, dict], since: float = 0) -> dict[str, tuple[int, int, float]]:
+    """title -> percent of the text that the phone showed, seconds without the idle time, last time."""
+    seconds, percent, last = Counter(), Counter(), {}
     for ts, q in ratings.phone_log(root):
         try:
             title = reading.norm(q["t"][0])
-            if ts < articles[title]["since"]:
+            if ts < max(since, articles[title]["since"]):
                 continue
             seconds[title] += max(0, int(q["s"][0]) - PHONE_IDLE)
-            if int(q["b"][0]) >= PHONE_END:
-                ended.add(title)
+            # A page without b sent only p, the percent of the whole page. It is never above b.
+            percent[title] = max(percent[title], int(q.get("b", q["p"])[0]))
+            last[title] = max(last.get(title, 0), ts)
         except (KeyError, ValueError):
             continue
-    return {t for t in ended if seconds[t] and seconds[t] >= articles[t]["need"]}
+    return {t: (percent[t], seconds[t], last[t]) for t in last if seconds[t]}
 
 
-def placed(total: int, page_map: list[list], articles: dict[str, dict]):
+def phone_read(root: Path, articles: dict[str, dict]) -> set[str]:
+    """Titles that the phone showed to the end of the text, for long enough."""
+    return {t for t, (percent, seconds, _) in phone_visits(root, articles).items()
+            if percent >= PHONE_END and seconds >= articles[t]["need"]}
+
+
+def placed(total: int, page_map: list[list], articles: dict[str, dict], part: float = NEARLY):
     """(title, lowest and highest page that can be its first, lines on a page) of each article that the
-    page model can tell apart from its neighbours."""
+    page model can tell apart from its neighbours, when it must tell if that part was read."""
     per_page = sum(n for _, n in page_map) / (total - reading.FRONT_PAGES)
     edge, tail = reading.edge_pages(total), inf  # tail: pages from the end of a text to the next article
     for i, (title, start, end) in enumerate(reading.spans(total, page_map)):
@@ -79,63 +93,55 @@ def placed(total: int, page_map: list[list], articles: dict[str, dict]):
         pages = a["lines"] / per_page if a else 0
         before, tail = tail, end - start - pages
         # A text on one page can be read at a glance or left open: no way to tell.
-        if pages >= 2 and min(before, tail) + NEARLY * pages > 2 * edge:
+        if pages >= 2 and min(before, tail) + part * pages > 2 * edge:
             # Only the front pages come before the first article, and their number is known.
             yield reading.norm(title), start - (edge if i else 0), start + edge, per_page
 
 
-def edition_lines(visits: list[tuple], total: int, page_map: list[list], articles: dict[str, dict]):
-    """(title, lines that were on screen for long enough) from the visits of one edition in one layout.
+def edition_lines(visits: list[tuple], total: int, page_map: list[list], articles: dict[str, dict], part: float):
+    """(title, {line that was on screen for long enough: last time}) from the visits of one edition in one layout.
 
     A link from the front page lands on the article's first page. The page model can be off by an edge, so the
     lowest landing inside that range is the first page. Without one nothing counts: after a jump from another
     page, the pages can be the end of the article before. The same holds for a visit that is too short for its page."""
     landings = [p for (p, _, _), (before, _, _) in zip(visits, [(inf, 0, 0), *visits])
                 if before <= reading.FRONT_PAGES and p > before + 1]
-    for title, low, high, per_page in placed(total, page_map, articles):
+    for title, low, high, per_page in placed(total, page_map, articles, part):
         first = low if low == reading.FRONT_PAGES + 1 else min((p for p in landings if low <= p <= high), default=None)
         if first is None:
             continue
         a, span = articles[title], max(1, round(per_page))
-        yield title, {round((page - first) * per_page) + n for page, seconds, at in visits
+        yield title, {round((page - first) * per_page) + n: at for page, seconds, at in visits
                       if at >= a["since"] and seconds >= span * a["need"] / a["lines"]
                       for n in range(span)}
 
 
-def kindle_read(root: Path, articles: dict[str, dict]) -> set[str]:
-    """Titles with NEARLY all lines read, in all editions together.
+def kindle_read(root: Path, articles: dict[str, dict], part: float = NEARLY, since: float = 0) -> dict[str, tuple[float, float]]:
+    """title -> part of its lines read and last time, in all editions together, from that part up.
+    One page is not enough, because it can be left open.
 
     Only editions with a list of links after each article count, which is where the page model can tell two
     articles apart. Without it they are 3 to 20 pages long and adjacent, and the model can be 1.1% of all pages
     off (measured, 4.5 of 419), so only a few of them could count. There only a rating or the phone hides one."""
-    path = root / "data" / "koreader" / "statistics.sqlite3"
-    if not path.exists():
-        return set()
     maps = reading.page_maps(root / "data")
-    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-    try:
-        rows = db.execute("SELECT b.md5, p.total_pages, p.page, p.duration, p.start_time FROM page_stat_data p"
-                          " JOIN book b ON b.id = p.id_book ORDER BY p.start_time").fetchall()
-    finally:
-        db.close()
     layouts = {}
-    for md5, total, *visit in rows:
-        if md5 in maps and maps[md5][0][0] and total > reading.FRONT_PAGES:
+    for md5, total, *visit in reading.rows(root, "b.md5, p.total_pages, p.page, p.duration, p.start_time"):
+        if visit[-1] >= since and md5 in maps and maps[md5][0][0] and total > reading.FRONT_PAGES:
             layouts.setdefault((md5, total), []).append(tuple(visit))
     seen = {}
     for (md5, total), visits in layouts.items():
-        for title, lines in edition_lines(visits, total, maps[md5], articles):
-            seen.setdefault(title, set()).update(lines)
-    return {t for t, lines in seen.items()
-            if len(lines & set(range(articles[t]["lines"]))) >= NEARLY * articles[t]["lines"]}
+        for title, lines in edition_lines(visits, total, maps[md5], articles, part):
+            seen.setdefault(title, {}).update((n, at) for n, at in lines.items() if n in range(articles[title]["lines"]))
+    return {t: (len(lines) / articles[t]["lines"], max(lines.values())) for t, lines in seen.items()
+            if len(set(lines.values())) > 1 and len(lines) >= part * articles[t]["lines"]}
 
 
-def attempt(what: str, f, *args) -> set[str]:
+def attempt(what: str, f, *args):
     try:
         return f(*args)
     except Exception as e:  # the paper is more important than this filter
-        print(f"hidden: no {what} ({type(e).__name__}: {e})", file=sys.stderr)
-        return set()
+        print(f"no {what} ({type(e).__name__}: {e})", file=sys.stderr)
+        return {}
 
 
 def update(root: Path = ROOT) -> None:
@@ -143,13 +149,13 @@ def update(root: Path = ROOT) -> None:
         print("hidden: the list of today stays")
         return
     articles = earlier_articles(root)
-    by_title = {a["title"]: a for a in articles if a["title"] and a["need"]}
+    by_title = readable(articles)
     rated = attempt("ratings", rated_urls, root, articles)
     attempt("new page maps", reading.map_editions, root / "data", root / "www")
-    titles = attempt("phone reading", phone_read, root, by_title) | attempt("Kindle reading", kindle_read, root, by_title)
-    read = {by_title[t]["url"] for t in titles} - rated
+    titles = {*attempt("phone reading", phone_read, root, by_title), *attempt("Kindle reading", kindle_read, root, by_title)}
+    read = {by_title[t]["url"] for t in titles}.difference(rated)
     tmp = root / "data" / ".hidden.json"
-    tmp.write_text(json.dumps({"day": rules.today(), "urls": sorted(rated | read)}))
+    tmp.write_text(json.dumps({"day": rules.today(), "urls": sorted(read.union(rated))}))
     tmp.replace(root / "data" / "hidden.json")
     print(f"hidden: {len(read)} read, {len(rated)} rated")
 

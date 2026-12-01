@@ -141,7 +141,7 @@ def mark_earlier(book, n_new: int) -> None:
 
 
 def add_footers(book, articles: list[dict]) -> None:
-    """The reader comments and the like and dislike links at the end of each article, in place of upstream's list
+    """The reader comments and the rating links at the end of each article, in place of upstream's list
     of the other articles. articles[i] is the chapter art_i.xhtml."""
     for ch, a in zip(book.toc, articles, strict=True):
         body, found, _ = ch.content.rpartition(MORE)

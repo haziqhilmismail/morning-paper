@@ -1,4 +1,4 @@
--- A tap on a paper://like or paper://dislike link saves the rating on the reader, then uploads all ratings
+-- A tap on a Bad, Good or Great link (paper://dislike, like or great) saves the rating on the reader, then uploads all ratings
 -- as ratings.json to the WebDAV folder of the statistics sync. Without a connection they wait for the next one.
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
@@ -15,6 +15,7 @@ local socketutil = require("socketutil")
 local util = require("util")
 
 local KEEP = 180 * 86400
+local NAMES = { dislike = "Bad", like = "Good", great = "Great" }
 
 local PaperRating = WidgetContainer:extend{
     name = "paperrating",
@@ -32,7 +33,7 @@ function PaperRating:init()
         link:registerScheme("paper")
         link.onGoToExternalLink = function(this, url)
             local verb, article = url:match("^paper://(%a+)%?u=(.+)$")
-            if verb ~= "like" and verb ~= "dislike" then
+            if not NAMES[verb] then
                 return open_link(this, url)
             end
             self:rate(verb, util.urlDecode(article))
@@ -53,7 +54,7 @@ function PaperRating:rate(verb, article)
     ratings[article] = { r = undo and "none" or verb, at = now }
     settings:saveSetting("unsent", true):flush()
     UIManager:show(Notification:new{
-        text = undo and "Rating removed." or (verb == "like" and "Liked." or "Disliked.") .. " Tap again to undo.",
+        text = undo and "Rating removed." or "Rated " .. NAMES[verb] .. ". Tap again to undo.",
         timeout = 3,
     })
     UIManager:scheduleIn(0.5, function() self:send() end)
