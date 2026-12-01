@@ -10,7 +10,6 @@ opens web pages, so the block has no title and nothing that I did: only general 
 taste.py rows: print the rows as JSON lines. taste.py origins: how much I read and rate of what each origin chose.
 """
 import json
-import re
 import sys
 import time
 from collections import Counter
@@ -21,6 +20,7 @@ from pathlib import Path
 import hidden
 import ratings
 import reading
+from picked import variant
 
 ROOT = Path(__file__).resolve().parent
 QUARTER, MOST = reading.QUARTER, hidden.NEARLY  # the part read that counts as about a quarter, and as most of it
@@ -32,11 +32,6 @@ HALF_LIFE = 30  # days
 DAYS = 90  # older reading and ratings have no effect on the paper
 MIN_RATINGS = 5  # below this, ratings are weak hints
 LIMIT, MAX_PER_SOURCE = 30, 5
-
-
-def variant(k: str) -> str:
-    """The key without Substack's share parameters: a feed post and the same post as a shared link differ in them."""
-    return re.sub(r"(?<=[?&])(r|s|triedRedirect)=[^&]*&?", "", k).rstrip("&")
 
 
 def points(part: float | None, rating: str | None, assumed: bool) -> tuple[int, int]:

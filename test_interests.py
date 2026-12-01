@@ -113,7 +113,7 @@ assert curate("on") == off
 
 answer = [f"https://a.com/{n} Data" for n in range(14)] + [f"https://b.com/{n} Interests: pianos" for n in range(3)]
 answer += [f"SPARE https://c.com/{n} Data" for n in range(4)] + [f"SPARE https://d.com/{n} Interests" for n in range(2)]
-picks, spares, _ = picked.parse("\n".join(answer), {"b.com/0?", "b.com/1?", "a.com/0?"})
+picks, spares, *_ = picked.parse("\n".join(answer), {"b.com/0?", "b.com/1?", "a.com/0?"})
 assert [t for _, t in picks].count("Data") == 13 and [p for p in picks if p[1] != "Data"] == [
     ("https://b.com/2", "Interests"), ("https://d.com/0", "Interests")]
 assert spares == [(f"https://c.com/{n}", "Data") for n in range(3)]
