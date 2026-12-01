@@ -13,7 +13,7 @@ from pathlib import Path
 
 from rules import one_line
 
-PAGE_SECONDS = 15  # a shorter visit is a flip. 10 to 20 gave the same classes on real posts, with 17 to 29 as half of the normal time
+PAGE_SECONDS = 15  # a shorter visit is a flip. On 13 real posts, 10 and 15 agreed on which were read in full, and 20 lost 3 of 10
 CELLS = 1000
 # The page model: an article's length is its number of lines of text. Measured against KOReader's own layout
 # of 3 editions at font sizes 16 to 32. ponytail: a page near an article's edge counts for no article, and
