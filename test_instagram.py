@@ -70,9 +70,9 @@ for name in ("Username", "Caption", "Name"):
     assert [(p.caption, p.owner) for p in recent()[0] if p.url[-2] == "9"] == [("Moss", "some.owner")]
 (instagram.EXPORTS / "n.zip").unlink()
 
-# The score: a save is 3 likes, a share is 2 saves, and 14 days halve it.
+# The score: a save is 5 likes, a share is 2 saves, and 14 days halve it.
 at = instagram.Post("u", "liked", NOW - timedelta(days=14), "", (), "")
-assert at.score(NOW) == 0.5 and at._replace(kind="saved").score(NOW) == 1.5 and at._replace(kind="shared").score(NOW) == 3
+assert at.score(NOW) == 0.5 and at._replace(kind="saved").score(NOW) == 2.5 and at._replace(kind="shared").score(NOW) == 5
 assert at._replace(date=NOW + timedelta(days=1)).score(NOW) == 1
 
 # An overlapping export changes nothing, and a save of a liked post counts as a save, also when it has no owner.
@@ -153,8 +153,8 @@ assert len(recent()[0]) == 4 and recent()[1] == ""
 # What a caption sends to the label call.
 post = instagram.Post("https://i.example/1/", "saved", NOW, "", (), "some.owner")
 line = lambda caption, *tags: interests.caption_line(post._replace(caption=caption, hashtags=tags), NOW)
-assert line("The secret to tides", "tea") == "3.0 | The secret to tides | tea"
-assert line("") == line("🔥") == line("012-345 6789") == "" and line("", "tea") == "3.0 |  | tea"
+assert line("The secret to tides", "tea") == "5.0 | The secret to tides | tea"
+assert line("") == line("🔥") == line("012-345 6789") == "" and line("", "tea") == "5.0 |  | tea"
 for text in ("with @a.friend_1 here", "with ＠a.friend_1 here", "with @ a.friend_1", "with @\u200ba.friend_1", "a.friend_1\u200b@b.co", "by SOME.owner", "https://x.example/a.friend_1", "mail a.friend_1@b.co"):
     assert "friend" not in line(text) and "owner" not in line(text).lower(), line(text)
 assert "012" not in line("call 012-345 6789", "0123456789") and line("a | b").count("|") == 2 and len(line("word " * 900)) < 320
