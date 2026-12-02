@@ -22,7 +22,7 @@ import shares
 EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
 KEEP_DAYS = 40  # longer than DAYS, for an export that came late
-WEIGHT = {"liked": 1, "saved": 3, "shared": 6}
+WEIGHT = {"liked": 1, "saved": 5, "shared": 10}  # 5: a save outweighs a new like for log2(5) * HALF_LIFE = 32.5 days, longer than DAYS
 MAX_BYTES = 50_000_000  # of one page
 PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.(html|json)$")
 
