@@ -81,7 +81,7 @@ assert recent()[0] == posts
 export("c.zip", saved_posts=[row(1, days=1, owner="")])
 assert [p for p in recent()[0] if p.url[-2] == "1"] == [by["1"]._replace(kind="saved")]
 
-# Neither likes nor saves: no posts, and no error that hides the posts of another export. Only likes count.
+# Neither likes nor saves: no posts, and no error that hides the posts of another export. An export with only likes counts.
 with mock.patch.object(instagram, "EXPORTS", tmp / "no-posts"):
     export("a.zip", liked_comments=["<table></table>"])
     assert recent() == ([], "instagram: an export has no liked or saved posts\n")
@@ -316,7 +316,7 @@ for case in (entry(f"{activity}/messages", True), entry(f"{activity}/messages/in
     assert trashed(case) == [], case
 # Only likes: it goes when its likes have a copy.
 likes = [entry(activity.split("/")[0], True), entry(activity, True), entry(f"{activity}/likes", True), entry(f"{activity}/likes/liked_posts.json")]
-assert trashed(only=likes) == [every[1], every[-1]]
+assert trashed(only=likes) == [("deletefile", f"{base}/{activity}/likes/liked_posts.json", trash), ("rmdirs", base, trash)]
 liked.unlink()
 assert trashed(only=likes) == []
 assert trashed(only=[]) == [] and trashed(top=[entry("meta-2026-Dec-01", True, new)]) == []
