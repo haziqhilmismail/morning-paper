@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The posts that I saved, from Instagram's "Download your information" export (HTML or JSON), or shared (shares.py).
+"""The posts that I liked or saved, from Instagram's "Download your information" export (HTML or JSON), or shared (shares.py).
 
 The exports stay in ~/paper-instagram, zipped or not: run.sh mounts data/ into the container that fetches web pages.
 Strangers wrote the captions, so they go only to a Claude call that has no tools (interests.py).
@@ -22,16 +22,16 @@ import shares
 EXPORTS = Path.home() / "paper-instagram"
 DAYS, HALF_LIFE = 30, 14
 KEEP_DAYS = 40  # longer than DAYS, for an export that came late
-WEIGHT = {"saved": 3, "shared": 6}
+WEIGHT = {"liked": 1, "saved": 3, "shared": 6}
 MAX_BYTES = 50_000_000  # of one page
-PAGE = re.compile(r"(?:^|/)saved_posts(?:_\d+)?\.(html|json)$")
+PAGE = re.compile(r"(?:^|/)(liked|saved)_posts(?:_\d+)?\.(html|json)$")
 
-# A full export also has likes, messages and logins: copy only these pages. A "/" in {} would make rclone list the whole Drive.
-COPY = "/meta-*/instagram-*/your_instagram_activity/saved/saved_posts*.{html,json}"
+# A full export also has messages and logins: copy only these pages. A "/" in {} would make rclone list the whole Drive.
+COPY = [f"/meta-*/instagram-*/your_instagram_activity/{x}_posts*.{{html,json}}" for x in ("likes/liked", "saved/saved")]
 EXPORT_FOLDER = re.compile(r"meta-[\w-]+")
 ALLOWED_FOLDER = re.compile(r"instagram-[\w.-]+(/your_instagram_activity(/(likes|saved))?)?")
 # The other files of an export of likes and saved posts. They go to the trash without a copy.
-ALLOWED_FILE = re.compile(r"instagram-[\w.-]+/your_instagram_activity/(likes/liked_(comments|posts(_\d+)?)|saved/saved_(music|collections))\.(json|html)")
+ALLOWED_FILE = re.compile(r"instagram-[\w.-]+/your_instagram_activity/(likes/liked_comments|saved/saved_(music|collections))\.(json|html)")
 
 
 class Post(NamedTuple):
@@ -50,9 +50,9 @@ class Post(NamedTuple):
 class Page(HTMLParser):
     """Each post is an outer table, then a div with the date. Class names are not used: Meta generates them."""
 
-    def __init__(self):
+    def __init__(self, kind: str):
         super().__init__()
-        self.posts = []
+        self.kind, self.posts = kind, []
         self.depth, self.text, self.heading, self.label = 0, "", "", None
         self.fields, self.hashtags = {}, []
 
@@ -99,7 +99,7 @@ class Page(HTMLParser):
         except ValueError:
             return
         caption, owner = self.fields.get(("", "Caption"), ""), self.fields.get(("Owner", "Username"), "")
-        self.posts.append(Post(self.fields["url"], "saved", date, caption, tuple(self.hashtags), owner))
+        self.posts.append(Post(self.fields["url"], self.kind, date, caption, tuple(self.hashtags), owner))
         self.fields = {}
 
 
@@ -111,9 +111,9 @@ def repair(text: str) -> str:
         return text
 
 
-def from_json(data: bytes) -> list[Post]:
+def from_json(kind: str, data: bytes) -> list[Post]:
     posts, rows = [], json.loads(data)
-    if not isinstance(rows, list):  # {} would look like a week without saves
+    if not isinstance(rows, list):  # {} would look like a week without likes or saves
         raise ValueError("another layout")
     for row in rows:
         fields, groups = {}, {}
@@ -123,22 +123,22 @@ def from_json(data: bytes) -> list[Post]:
             else:
                 groups[x["title"]] = [(y["label"], repair(y["value"])) for part in x["dict"] for y in part["dict"]]
         hashtags = tuple(v for k, v in groups.get("Hashtags", ()) if k == "Name")
-        posts.append(Post(fields["URL"], "saved", datetime.fromtimestamp(row["timestamp"]), " ".join(fields.get("Caption", "").split()),
+        posts.append(Post(fields["URL"], kind, datetime.fromtimestamp(row["timestamp"]), " ".join(fields.get("Caption", "").split()),
                           hashtags, dict(groups.get("Owner", ())).get("Username", "")))
     return posts
 
 
-def read_page(form: str, f: IO[bytes]) -> list[Post]:
+def read_page(kind: str, form: str, f: IO[bytes]) -> list[Post]:
     data = f.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError("a page is too large")
     if form == "json":
-        posts = from_json(data)
+        posts = from_json(kind, data)
     else:
-        page = Page()
+        page = Page(kind)
         page.feed(data.decode())
         posts = page.posts
-    # HTML without posts can be a new layout. An empty JSON list is a week without saves.
+    # HTML without posts can be a new layout. An empty JSON list is a week without likes or saves.
     if not posts and form == "html":
         print("instagram: a page has no readable posts", file=sys.stderr)
     return posts
@@ -148,19 +148,19 @@ def read(path: Path) -> list[Post]:
     posts, forms = [], set()
     if m := PAGE.search(str(path)):
         with path.open("rb") as f:
-            posts = read_page(m[1], f)
-        forms.add(m[1])
+            posts = read_page(m[1], m[2], f)
+        forms.add(m[2])
     else:
         with zipfile.ZipFile(path) as z:
             for info in z.infolist():
                 if m := PAGE.search(info.filename):
                     with z.open(info) as f:
-                        posts += read_page(m[1], f)
-                    forms.add(m[1])
-    if not forms:  # for example, only likes: nothing to read, as with an unpacked one
-        print("instagram: an export has no saved posts", file=sys.stderr)
+                        posts += read_page(m[1], m[2], f)
+                    forms.add(m[2])
+    if not forms:  # for example, only liked comments: nothing to read, as with an unpacked one
+        print("instagram: an export has no liked or saved posts", file=sys.stderr)
     if not posts and "html" in forms:
-        raise ValueError("no saves")
+        raise ValueError("no likes or saves")
     return posts
 
 
@@ -231,7 +231,7 @@ def fetch():
         return
     try:
         EXPORTS.mkdir(mode=0o700, exist_ok=True)
-        rclone("copy", remote, str(copies), "--include", COPY, "--max-age", f"{KEEP_DAYS}d")
+        rclone("copy", remote, str(copies), *(x for pattern in COPY for x in ("--include", pattern)), "--max-age", f"{KEEP_DAYS}d")
         if os.environ.get("INSTAGRAM_DRIVE_DELETE") == "on":
             trash_finished(remote, datetime.now(timezone.utc))
     except Exception as e:
