@@ -61,13 +61,13 @@ with contextlib.redirect_stderr(io.StringIO()):
     picked.save(f"{ESSAY} Islam")
     assert topic(ESSAY) == "Islam"
 
-    # A section that a rerun gets back counts in that section: the normal sections keep their 13.
+    # A section that a rerun gets back counts in that section: the normal sections keep their MAX_PICKS.
     with open(DATA / "topics.tsv", "a") as f:
         f.write(f"{ESSAY}\tInterests\t1\t1\n")
     (DATA / "queue.txt").write_text("")
-    picked.save("\n".join([f"{ESSAY} Data", *(f"https://n.com/{n} Data" for n in range(13)), *(f"https://i.com/{n} Interests" for n in range(2))]))
+    picked.save("\n".join([f"{ESSAY} Data", *(f"https://n.com/{n} Data" for n in range(picked.MAX_PICKS)), *(f"https://i.com/{n} Interests" for n in range(picked.INTERESTS_PICKS))]))
     queue = (DATA / "queue.txt").read_text().split()
-    assert [u.split("/")[2] for u in queue] == ["n.com"] * 13 + ["a.com", "i.com"] and topic(ESSAY) == "Interests"
+    assert [u.split("/")[2] for u in queue] == ["n.com"] * picked.MAX_PICKS + ["a.com"] + ["i.com"] * (picked.INTERESTS_PICKS - 1) and topic(ESSAY) == "Interests"
 
     # The writer of an article from today can come back, and stays known for tomorrow.
     (ROOT / "essays.txt").write_text("a https://a.com/feed\n")
