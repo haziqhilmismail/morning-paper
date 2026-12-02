@@ -5,5 +5,4 @@ Description=Transcribe the reels for the morning paper's Interests topics
 Type=oneshot
 # speech.py stops after 50 minutes.
 TimeoutStartSec=55min
-Nice=10
 ExecStart=%h/morning-paper/speech.sh
