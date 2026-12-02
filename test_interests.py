@@ -113,11 +113,18 @@ assert curate("on") == off
 (work / "interests.py").write_text("raise SystemExit(1)")
 assert curate("on") == off
 
-answer = [f"https://a.com/{n} Data" for n in range(14)] + [f"https://b.com/{n} Interests: pianos" for n in range(3)]
-answer += [f"SPARE https://c.com/{n} Data" for n in range(4)] + [f"SPARE https://d.com/{n} Interests" for n in range(2)]
+most, most_spares = picked.INTERESTS_PICKS, picked.INTERESTS_SPARES
+answer = [f"https://a.com/{n} Data" for n in range(picked.MAX_PICKS + 1)] + [f"https://b.com/{n} Interests: pianos" for n in range(most + 1)]
+answer += [f"SPARE https://c.com/{n} Data" for n in range(picked.MAX_SPARES + 1)] + [f"SPARE https://d.com/{n} Interests" for n in range(most_spares + 1)]
 picks, spares, *_ = picked.parse("\n".join(answer), {"b.com/0?", "b.com/1?", "a.com/0?"})
-assert [t for _, t in picks].count("Data") == 13 and [p for p in picks if p[1] != "Data"] == [
-    ("https://b.com/2", "Interests"), ("https://d.com/0", "Interests")]
-assert spares == [(f"https://c.com/{n}", "Data") for n in range(3)]
+# Two Interests repeats: a spare takes the place of the first, and the second finds the section full.
+assert [t for _, t in picks].count("Data") == picked.MAX_PICKS and [p for p in picks if p[1] != "Data"] == [
+    *((f"https://b.com/{n}", "Interests") for n in range(2, most + 1)), ("https://d.com/0", "Interests")]
+assert spares == [*((f"https://c.com/{n}", "Data") for n in range(picked.MAX_SPARES)), *((f"https://d.com/{n}", "Interests") for n in range(1, most_spares))]
 assert picked.parse("https://b.com/1 My interests/pianos\nhttps://a.com/1 Data", set())[0] == [("https://a.com/1", "Data"), ("https://b.com/1", "Interests")]
+# curate.sh tells Claude the same numbers.
+src = (picked.ROOT / "curate.sh").read_text()
+for words in (f"Give {picked.MAX_PICKS} articles at most", f"the maximum of {picked.MAX_PICKS},", f"give {picked.MAX_SPARES} spares",
+              f"up to {picked.INTERESTS_PICKS} articles with the section name Interests", f"up to {picked.INTERESTS_SPARES} more spares"):
+    assert words in src, words
 print("ok")

@@ -27,8 +27,8 @@ import rules
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data"
 TITLE_DAYS, URL_DAYS, PAPER_DAYS = 14, 90, 7
-MAX_PICKS, MAX_SPARES = 13, 3
-INTERESTS_PICKS, INTERESTS_SPARES = 2, 1  # in addition
+MAX_PICKS, MAX_SPARES = 12, 3  # includes Your reading
+INTERESTS_PICKS, INTERESTS_SPARES = 5, 2  # in addition
 TRACKING = re.compile(r"utm_|fbclid$|gclid$")
 # Claude can add a list number or Markdown.
 LINE = re.compile(r"""^[\s\d.)*`-]*(SPARE\b[\s\d.):*`-]*)?(https://[^\s<>()"]+)\s*(.*)$""")
