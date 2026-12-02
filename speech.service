@@ -1,0 +1,8 @@
+[Unit]
+Description=Transcribe the reels for the morning paper's Interests topics
+
+[Service]
+Type=oneshot
+# speech.py stops after 50 minutes.
+TimeoutStartSec=55min
+ExecStart=%h/morning-paper/speech.sh

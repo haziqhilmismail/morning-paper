@@ -197,11 +197,25 @@ Meta can also send the export to Google Drive, and the server then copies it bef
 
 Set `INTERESTS=instagram` in `.env`. Exports can overlap, and the same post counts once. A save weighs as much as five likes, a post loses half its weight every 14 days, and posts older than 30 days don't count. When nothing in the folder is newer than that, the section stops until you add another export. Claude makes topics again only when the posts that count have changed.
 
-Other people wrote the captions, and a lot of what you like and save is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. It's told to keep topics broad when there are few posts, and the code never takes more topics than there are posts. The topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone, point to a single post or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper never downloads the videos and needs no Instagram login.
+Other people wrote the captions, and a lot of what you like and save is private, so there's one more step than with chats. Only the captions and hashtags are read, with @names, the account's own username, links and long numbers taken out. They go to a Claude call that has no tools. It's told to keep topics broad when there are few posts, and the code never takes more topics than there are posts. The topics get the same checks in code, and then a second call without tools sees the topics alone and drops any that are private, name someone, point to a single post or look like an instruction. If that call fails, the older topics stay until they're 7 days old. The paper needs no Instagram login, and it downloads nothing from a post unless you turn on speech (below).
 
 Bad zips are skipped and the build log has one line for each. If you stop using chats, turn off `interests-push.timer` on your other machines too. They'd keep making topics that nobody reads.
 
 Run `python3 test_instagram.py` after you change this.
+
+#### Speech from reels (optional)
+
+Many reels say more than their caption does, and some have no caption at all. With `INSTAGRAM_SPEECH=on` in `.env`, the paper also reads what's said in the reels among your top 400 posts. It's off by default.
+
+The build doesn't do the transcribing itself, because the first batch can take a couple of hours. It writes the reels that have no transcript yet to `~/paper-speech/queue.txt`, a folder only your user can open, and then uses whatever transcripts are already there. `speech.timer` runs `speech.sh` once an hour. That script builds the `paper-speech` Docker image (yt-dlp, faster-whisper and its small model, about 1.7 GB on disk) and runs `speech.py` inside it, with only the speech folder mounted. For each reel it downloads the audio from the public page, with no login and no cookies, transcribes it on the server and deletes the audio straight away. Nothing goes to an outside service. It waits 5 seconds between reels and stops after 50 minutes, so new reels are ready by the next day's build.
+
+Each post is transcribed once, and its file goes after 40 days. A reel that fails gets one more try a day, three at most. When two new reels in a row fail, that looks like Instagram blocking the server, so the run stops and the next 24 hours are skipped. A reel that failed before doesn't count, since it may just be deleted or private. The log has counts and error types only, never a link.
+
+A transcript gets the same cleanup as a caption (no @names, username, links or long numbers), is cut to 500 characters and goes on the end of the post's line. Claude is told that speech often tells the speaker's own story and to take only the general subject from it. The check call runs as before, and Claude makes new topics when a new transcript arrives. If anything in this step fails, the topics come from the descriptions alone.
+
+To turn it on, set `INSTAGRAM_SPEECH=on`, copy `speech.service` and `speech.timer` to `~/.config/systemd/user/`, then run `systemctl --user daemon-reload && systemctl --user enable --now speech.timer`. To take it all out again, run `systemctl --user disable --now speech.timer`, `docker rmi paper-speech` and `rm -r ~/paper-speech`.
+
+Run `python3 test_speech.py` after you change this.
 
 #### From posts you share with the bot
 
@@ -404,6 +418,7 @@ To go back to an older commit, stop the timer first, or the next tick moves you 
 | `INTERESTS` | `interests.py` | Optional. `chats` or `instagram` adds the Interests section, with topics from there. Empty or `off` turns it off. |
 | `INSTAGRAM_DRIVE`, `RCLONE_CONFIG` | `instagram.py` | Optional. The rclone remote with Meta's exports, and the rclone file that has it. |
 | `INSTAGRAM_DRIVE_DELETE` | `instagram.py` | Optional. `on` moves copied exports to the trash of Drive. |
+| `INSTAGRAM_SPEECH` | `interests.py`, `speech.sh` | Optional. `on` adds what is said in the reels to the Instagram topics. |
 | `CHAT_INTERESTS` | `interests.py` | The older setting. `on` means `INTERESTS=chats`, and it counts only while `INTERESTS` is empty. |
 | `PAPER_BOT_TOKEN` | `bot.py` | The Telegram bot token. |
 | `PAPER_BOT_CHAT_ID` | `bot.py` | The only chat that the bot answers. |
