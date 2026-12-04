@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""On a Friday, store the Selangor Friday khutbah (JAIS) in English as the Islam article, and drop any other Islam pick.
+"""On a Friday, store the Selangor Friday khutbah (JAIS) in Malay as the Islam article, and drop any other Islam pick.
 
 run.sh runs it in the morning-paper image after the curation. The khutbah page needs a login, but the WordPress media
-API lists the PDFs without one. If no PDF is found, the edition has no Islam article.
+API lists the PDFs without one. If the Malay PDF is missing, the English one is used; if neither is found, the edition has
+no Islam article.
 """
 import hashlib
 import html
@@ -26,43 +27,52 @@ MEDIA = f"https://{HOST}/wp-json/wp/v2/media?search={{}}&per_page=50&_fields=sou
 # The server sends the wrong intermediate certificate. This is the one that signed its certificate (from the AIA URL
 # http://secure.globalsign.com/cacert/gsgccr46ovtlsca2025.crt), so the chain still goes to a trusted root.
 INTERMEDIATE = Path(__file__).with_name("jais-intermediate.pem")
-HEADER = re.compile(r"^(Friday Sermon\b.*|Jabatan Agama Islam Selangor|\d+)$")
-FOOTNOTES = re.compile(r"^(\d+ [^.]{1,40} \d+:\d+\.\s*)+$")
+HEADER = re.compile(r"^((Friday Sermon|Khutbah Jumaat)\b.*|Jabatan Agama Islam Selangor|\.?\d+)$")  # ".1": a verse number
+FOOTNOTES = re.compile(r"^(\d+ [A-Za-z][^.\d]{0,39}(\d+:|:\s?)\d+\.\s*)+$")  # "1 an-Nisaa’ 4:59." or "1 Al-Nisa’: 59."
+# Some PDFs have no blank line between paragraphs, so a paragraph also ends after a sentence, a short salutation
+# ("Hadirin Jumaat yang dikasihi Allah SWT,") or a line in capitals (a heading, not a lone "SWT").
+PARA_END = re.compile(r"([.!?:][”’\")]*|^.{1,50},|^[^a-z]{6,})$")
+NUMBERED = re.compile(r"\d+\.(\s|$)")  # "1. Umat Islam", or "1." alone on its line
 ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 
 
 def find(media: list[dict], day: date) -> str | None:
-    """The full English PDF for that Friday. "S-" files are the short versions."""
+    """The full Malay PDF in Rumi (Latin) script for that Friday, else the full English one. "S-" files are the short
+    versions, and "JAWI" ones are in Arabic script."""
     stamp = f"{day:%d.%m.%Y}"
-    for m in media:
-        name = m.get("source_url", "").rsplit("/", 1)[-1]
-        if urlsplit(m.get("source_url", "")).hostname != HOST:
-            continue
-        if m.get("mime_type") == "application/pdf" and stamp in name and "english" in name.lower() and not name.startswith("S-"):
-            return m["source_url"]
+    pdfs = [(url.rsplit("/", 1)[-1].lower(), url) for m in media if m.get("mime_type") == "application/pdf"
+            and urlsplit(url := m.get("source_url", "")).hostname == HOST]
+    for kind in ("-rumi-", "english"):
+        for name, url in pdfs:
+            if stamp in name and kind in name and not name.startswith("s-"):
+                return url
     return None
+
+
+def skip(line: str) -> bool:
+    """A page header, a footnote, or a line that is mostly Arabic."""
+    arabic = len(ARABIC.findall(line))
+    return bool(HEADER.match(line) or FOOTNOTES.match(line) or (arabic and arabic * 2 >= len(re.findall(r"[A-Za-z]", line))))
 
 
 def to_html(pages: list[str]) -> tuple[str, str]:
     """(title, html) from the text of each page. The first page is the cover; Arabic text, page headers and
     footnotes stay out."""
     cover, *body = pages
-    m = re.search(r"Title:\s*“(.+?)”", cover, re.S)
+    m = re.search(r"(?:Title|Tajuk):\s*“(.+?)”", cover, re.S)
     title = string.capwords(" ".join(m[1].split())) if m else "Friday khutbah"
-    text = ""
-    for page in body:
-        page = "\n".join(ln for ln in page.splitlines() if not HEADER.match(ln.strip())).strip()
-        text += ("\n\n" if re.search(r"[.!?)”:]$", text) else "\n") + page
-    paras, lines = [], []
-    for ln in text.splitlines() + [""]:
-        if (not ln.strip() or re.match(r"\d+\.\s", ln)) and lines:
-            paras.append(" ".join(" ".join(lines).split()))
-            lines = []
-        if ln.strip():
-            lines.append(ln)
-    keep = [p for p in paras if len(ARABIC.findall(p)) * 2 < len(re.findall(r"[A-Za-z]", p))
-            and not FOOTNOTES.match(p) and p.upper().strip("“”. ") != title.upper()]
-    return title, "".join(f"<p>{html.escape(p)}</p>" for p in keep)
+    # Each page is stripped, so a sentence goes on across a page break.
+    text = "\n".join("\n".join(ln for ln in page.splitlines() if not skip(ln.strip())).strip() for page in body)
+    out = ""
+    for ln in text.splitlines():
+        ln = ln.strip()
+        if not ln or NUMBERED.match(ln):
+            out += "\n\n"
+        out += ln + ("\n\n" if PARA_END.search(ln) and not NUMBERED.fullmatch(ln) else " ")
+    paras = [" ".join(p.split()) for p in out.split("\n\n") if p.strip()]
+    while paras and paras[0].isupper() and paras[0].strip("“”.,: ") in title.upper():  # the title, on 1 or 2 lines
+        paras.pop(0)
+    return title, "".join(f"<p>{html.escape(p)}</p>" for p in paras)
 
 
 def get(url: str) -> bytes:
@@ -139,7 +149,7 @@ def main(data: Path = picked.DATA, fetch=get, pages=pdf_pages) -> int:
         try:
             url = find(json.loads(fetch(MEDIA.format(quote(f"{day:%d.%m.%Y}")))), day)
             if not url:
-                print("khutbah: no English PDF for today yet")
+                print("khutbah: no PDF for today yet")
                 return 0
             title, body = to_html(pages(fetch(url)))
         except Exception as e:  # the site can be down; the paper comes out without it
