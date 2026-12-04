@@ -6,6 +6,7 @@ API lists the PDFs without one. If no PDF is found, the edition has no Islam art
 """
 import hashlib
 import html
+import io
 import json
 import re
 import ssl
@@ -14,12 +15,13 @@ import sys
 import urllib.request
 from datetime import date, datetime
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import picked
 import rules
 
 SECTION, WRITER, HOST = "Islam", "JAIS", "e-khutbah.jais.gov.my"
+MIN_WORDS = 200
 MEDIA = f"https://{HOST}/wp-json/wp/v2/media?search={{}}&per_page=50&_fields=source_url,mime_type"
 # The server sends the wrong intermediate certificate. This is the one that signed its certificate (from the AIA URL
 # http://secure.globalsign.com/cacert/gsgccr46ovtlsca2025.crt), so the chain still goes to a trusted root.
@@ -34,6 +36,8 @@ def find(media: list[dict], day: date) -> str | None:
     stamp = f"{day:%d.%m.%Y}"
     for m in media:
         name = m.get("source_url", "").rsplit("/", 1)[-1]
+        if urlsplit(m.get("source_url", "")).hostname != HOST:
+            continue
         if m.get("mime_type") == "application/pdf" and stamp in name and "english" in name.lower() and not name.startswith("S-"):
             return m["source_url"]
     return None
@@ -70,23 +74,36 @@ def get(url: str) -> bytes:
 
 
 def pdf_pages(data: bytes) -> list[str]:
-    import io
     import pypdf
     return [p.extract_text() or "" for p in pypdf.PdfReader(io.BytesIO(data)).pages]
 
 
+def stored_today(data: Path) -> str | None:
+    """The URL of a khutbah that a run of today already stored, so a second run needs no network."""
+    for path in (data / "articles").glob("*.json"):
+        try:
+            a = json.loads(path.read_text())
+            if a.get("domain") == HOST and rules.is_today(a):
+                return a["url"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
 def store(url: str, title: str, body: str, day: date, data: Path) -> None:
-    """Idempotent: a second run on the same day keeps the stored article and queues it again, so it stays new."""
+    # The name of upstream's slugify(url), so fetch.py finds it "already stored" and does not fetch the PDF itself.
     path = data / "articles" / f"{hashlib.sha1(url.encode()).hexdigest()[:16]}.json"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        a = {"url": url, "title": title, "domain": HOST, "published": day.isoformat(),
-             "saved": datetime.now().astimezone().isoformat(), "image": None, "html": body, "comments": [], "day": rules.today()}
-        path.write_text(json.dumps(a))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"url": url, "title": title, "domain": HOST, "published": day.isoformat(), "image": None,
+                                "saved": datetime.now().astimezone().isoformat(), "html": body, "comments": [], "day": rules.today()}))
+
+
+def enqueue(url: str, data: Path) -> None:
+    """Queued on each run, so the build counts it as new. It sorts after the picks of the newest curation."""
     topics = rules.load_topics(data / "topics.tsv")
     run = max((r for _, r, _ in topics.values()), default=0)
     with open(data / "topics.tsv", "a") as f:
-        f.write(f"{url}\t{SECTION}\t{run}\t{picked.MAX_PICKS + picked.INTERESTS_PICKS + 1}\n")
+        f.write(f"{url}\t{SECTION}\t{run}\t{picked.MAX_PICKS + picked.INTERESTS_PICKS}\n")
     with open(data / "queue.txt", "a") as f:
         f.write(f"{url}\n")
     writers = data / "writers.json"
@@ -98,14 +115,17 @@ def store(url: str, title: str, body: str, day: date, data: Path) -> None:
 
 
 def drop_islam_picks(data: Path) -> int:
-    """On a Friday the khutbah is the Islam article, so Claude's Islam picks and spares leave the queue."""
+    """On a Friday the khutbah is the Islam article, so Claude's Islam picks and spares leave the queue, and an empty
+    Islam place does not go to the retry call."""
     topics = rules.load_topics(data / "topics.tsv")
+    islam = lambda topic: topic.lower() == SECTION.lower()
     gone = 0
     for name in ("queue.txt", "spares.txt"):
         urls = rules.read_lines(data / name)
-        kept = [u for u in urls if rules.topic_of(topics, u).lower() != SECTION.lower()]
+        kept = [u for u in urls if not islam(rules.topic_of(topics, u))]
         gone += len(urls) - len(kept)
         (data / name).write_text("".join(f"{u}\n" for u in kept))
+    rules.save_missing(data, [row for row in rules.load_missing(data) if not islam(row[1])])
     return gone
 
 
@@ -114,17 +134,23 @@ def main(data: Path = picked.DATA, fetch=get, pages=pdf_pages) -> int:
     if day.weekday() != 4:
         return 0
     print(f"khutbah: {drop_islam_picks(data)} other Islam pick(s) dropped")
-    try:
-        url = find(json.loads(fetch(MEDIA.format(quote(f"{day:%d.%m.%Y}")))), day)
-        if not url:
-            print("khutbah: no English PDF for today yet")
+    url = stored_today(data)
+    if not url:
+        try:
+            url = find(json.loads(fetch(MEDIA.format(quote(f"{day:%d.%m.%Y}")))), day)
+            if not url:
+                print("khutbah: no English PDF for today yet")
+                return 0
+            title, body = to_html(pages(fetch(url)))
+        except Exception as e:  # the site can be down; the paper comes out without it
+            print(f"khutbah: not fetched ({type(e).__name__})")
             return 0
-        title, body = to_html(pages(fetch(url)))
-    except Exception as e:  # the site can be down; the paper comes out without it
-        print(f"khutbah: not fetched ({type(e).__name__})")
-        return 0
-    store(url, title, body, day, data)
-    print(f"khutbah: stored, {rules.words(body)} words")
+        if rules.words(body) < MIN_WORDS:  # a scan or a new layout: better no article than an empty one
+            print(f"khutbah: only {rules.words(body)} words of text, not stored")
+            return 0
+        store(url, title, body, day, data)
+        print(f"khutbah: stored, {rules.words(body)} words")
+    enqueue(url, data)
     return 0
 
 

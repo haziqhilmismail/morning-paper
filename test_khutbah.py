@@ -14,6 +14,7 @@ MEDIA = [{"mime_type": "application/pdf", "source_url": UP + "S-Raja-Ditaati-Neg
           "source_url": UP + "Raja-Ditaati-Negeri-Diberkati-04.12.2026-english.ppsx"},
          {"mime_type": "application/pdf", "source_url": UP + "04.12.2026-JAWI-RAJA-DITAATI-NEGERI-DIBERKATI.pdf"},
          {"mime_type": "application/pdf", "source_url": UP + "Waqf-Harta-Ditinggalkan-27.11.2026-english.pdf"},
+         {"mime_type": "application/pdf", "source_url": "https://evil.example/04.12.2026-english.pdf"},
          {"mime_type": "application/pdf", "source_url": FULL}]
 assert khutbah.find(MEDIA, date(2026, 12, 4)) == FULL
 assert khutbah.find(MEDIA, date(2026, 12, 11)) is None
@@ -34,6 +35,7 @@ data = Path(tempfile.mkdtemp())
 CLAUDE = "https://a.com/islam"
 (data / "topics.tsv").write_text(f"https://a.com/data\tData\t5\t1\n{CLAUDE}\tIslam\t5\t2\nhttps://a.com/spare\tIslam\t5\t3\n")
 (data / "spares.txt").write_text("https://a.com/spare\n")
+khutbah.MIN_WORDS = 20
 
 
 def fetch(url):
@@ -47,6 +49,7 @@ def fetch(url):
 def run(day, fetch=fetch):
     os.environ["PAPER_DAY"] = day
     (data / "queue.txt").write_text(f"https://a.com/data\n{CLAUDE}\n")
+    (data / "missing.txt").write_text(f"https://a.com/old\tIslam\trepeat\nhttps://a.com/gone\tData\tblocked\n")
     assert khutbah.main(data, fetch, lambda pdf: PAGES) == 0
     return (data / "queue.txt").read_text().split()
 
@@ -56,6 +59,7 @@ assert not (data / "articles").exists()
 
 assert run("2026-12-04") == ["https://a.com/data", FULL]  # Friday: the khutbah replaces the Islam pick
 assert (data / "spares.txt").read_text() == ""
+assert (data / "missing.txt").read_text() == "https://a.com/gone\tData\tblocked\n"  # no retry call for Islam
 [stored] = (data / "articles").iterdir()
 a = json.loads(stored.read_text())
 assert (a["url"], a["title"], a["published"], a["day"], a["html"]) == (FULL, title, "2026-12-04", "2026-12-04", body)
@@ -70,7 +74,11 @@ def down(url):
     raise OSError("site down")
 
 
+assert run("2026-12-04", down) == ["https://a.com/data", FULL]  # JAIS down on the second run: the stored one stays new
+
 stored.unlink()
 assert run("2026-12-04", down) == ["https://a.com/data"]  # not found: no Islam article, and no failure
+khutbah.MIN_WORDS = 1000
+assert run("2026-12-04") == ["https://a.com/data"]  # too little text (a scan): not stored
 assert not any((data / "articles").iterdir())
 print("ok")
