@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""On a Friday, store the Selangor Friday khutbah (JAIS) in English as the Islam article, and drop any other Islam pick.
+
+run.sh runs it in the morning-paper image after the curation. The khutbah page needs a login, but the WordPress media
+API lists the PDFs without one. If no PDF is found, the edition has no Islam article.
+"""
+import hashlib
+import html
+import json
+import re
+import ssl
+import string
+import sys
+import urllib.request
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import quote
+
+import picked
+import rules
+
+SECTION, WRITER, HOST = "Islam", "JAIS", "e-khutbah.jais.gov.my"
+MEDIA = f"https://{HOST}/wp-json/wp/v2/media?search={{}}&per_page=50&_fields=source_url,mime_type"
+# The server sends the wrong intermediate certificate. This is the one that signed its certificate (from the AIA URL
+# http://secure.globalsign.com/cacert/gsgccr46ovtlsca2025.crt), so the chain still goes to a trusted root.
+INTERMEDIATE = Path(__file__).with_name("jais-intermediate.pem")
+HEADER = re.compile(r"^(Friday Sermon\b.*|Jabatan Agama Islam Selangor|\d+)$")
+FOOTNOTES = re.compile(r"^(\d+ [^.]{1,40} \d+:\d+\.\s*)+$")
+ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
+
+
+def find(media: list[dict], day: date) -> str | None:
+    """The full English PDF for that Friday. "S-" files are the short versions."""
+    stamp = f"{day:%d.%m.%Y}"
+    for m in media:
+        name = m.get("source_url", "").rsplit("/", 1)[-1]
+        if m.get("mime_type") == "application/pdf" and stamp in name and "english" in name.lower() and not name.startswith("S-"):
+            return m["source_url"]
+    return None
+
+
+def to_html(pages: list[str]) -> tuple[str, str]:
+    """(title, html) from the text of each page. The first page is the cover; Arabic text, page headers and
+    footnotes stay out."""
+    cover, *body = pages
+    m = re.search(r"Title:\s*“(.+?)”", cover, re.S)
+    title = string.capwords(" ".join(m[1].split())) if m else "Friday khutbah"
+    text = ""
+    for page in body:
+        page = "\n".join(ln for ln in page.splitlines() if not HEADER.match(ln.strip())).strip()
+        text += ("\n\n" if re.search(r"[.!?)”:]$", text) else "\n") + page
+    paras, lines = [], []
+    for ln in text.splitlines() + [""]:
+        if (not ln.strip() or re.match(r"\d+\.\s", ln)) and lines:
+            paras.append(" ".join(" ".join(lines).split()))
+            lines = []
+        if ln.strip():
+            lines.append(ln)
+    keep = [p for p in paras if len(ARABIC.findall(p)) * 2 < len(re.findall(r"[A-Za-z]", p))
+            and not FOOTNOTES.match(p) and p.upper().strip("“”. ") != title.upper()]
+    return title, "".join(f"<p>{html.escape(p)}</p>" for p in keep)
+
+
+def get(url: str) -> bytes:
+    ctx = ssl.create_default_context()
+    ctx.load_verify_locations(cadata=INTERMEDIATE.read_text())
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (morning-paper)"})
+    with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        return r.read(30_000_000)
+
+
+def pdf_pages(data: bytes) -> list[str]:
+    import io
+    import pypdf
+    return [p.extract_text() or "" for p in pypdf.PdfReader(io.BytesIO(data)).pages]
+
+
+def store(url: str, title: str, body: str, day: date, data: Path) -> None:
+    """Idempotent: a second run on the same day keeps the stored article and queues it again, so it stays new."""
+    path = data / "articles" / f"{hashlib.sha1(url.encode()).hexdigest()[:16]}.json"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        a = {"url": url, "title": title, "domain": HOST, "published": day.isoformat(),
+             "saved": datetime.now().astimezone().isoformat(), "image": None, "html": body, "comments": [], "day": rules.today()}
+        path.write_text(json.dumps(a))
+    topics = rules.load_topics(data / "topics.tsv")
+    run = max((r for _, r, _ in topics.values()), default=0)
+    with open(data / "topics.tsv", "a") as f:
+        f.write(f"{url}\t{SECTION}\t{run}\t{picked.MAX_PICKS + picked.INTERESTS_PICKS + 1}\n")
+    with open(data / "queue.txt", "a") as f:
+        f.write(f"{url}\n")
+    writers = data / "writers.json"
+    try:
+        known = json.loads(writers.read_text())
+    except (OSError, ValueError):
+        known = {}
+    writers.write_text(json.dumps(known | {picked.key(url): WRITER}))
+
+
+def drop_islam_picks(data: Path) -> int:
+    """On a Friday the khutbah is the Islam article, so Claude's Islam picks and spares leave the queue."""
+    topics = rules.load_topics(data / "topics.tsv")
+    gone = 0
+    for name in ("queue.txt", "spares.txt"):
+        urls = rules.read_lines(data / name)
+        kept = [u for u in urls if rules.topic_of(topics, u).lower() != SECTION.lower()]
+        gone += len(urls) - len(kept)
+        (data / name).write_text("".join(f"{u}\n" for u in kept))
+    return gone
+
+
+def main(data: Path = picked.DATA, fetch=get, pages=pdf_pages) -> int:
+    day = date.fromisoformat(rules.today())
+    if day.weekday() != 4:
+        return 0
+    print(f"khutbah: {drop_islam_picks(data)} other Islam pick(s) dropped")
+    try:
+        url = find(json.loads(fetch(MEDIA.format(quote(f"{day:%d.%m.%Y}")))), day)
+        if not url:
+            print("khutbah: no English PDF for today yet")
+            return 0
+        title, body = to_html(pages(fetch(url)))
+    except Exception as e:  # the site can be down; the paper comes out without it
+        print(f"khutbah: not fetched ({type(e).__name__})")
+        return 0
+    store(url, title, body, day, data)
+    print(f"khutbah: stored, {rules.words(body)} words")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -33,7 +33,8 @@ py() {
   docker run --rm --memory 1g --user "$(id -u):$(id -g)" \
     -v "$PWD/upstream:/app:ro" -v "$PWD/data:/data" -v "$PWD/config.json:/config.json:ro" \
     -v "$PWD/frontpage.py:/frontpage.py:ro" -v "$PWD/rules.py:/rules.py:ro" -v "$PWD/fetch.py:/fetch.py:ro" \
-    -v "$PWD/footer.py:/footer.py:ro" -v "$PWD/comments.py:/comments.py:ro" -v "$PWD/week.py:/week.py:ro" -v "$PWD/sections.txt:/sections.txt:ro" -v "$PWD/www/editions:/editions:ro" \
+    -v "$PWD/footer.py:/footer.py:ro" -v "$PWD/comments.py:/comments.py:ro" -v "$PWD/week.py:/week.py:ro" -v "$PWD/picked.py:/picked.py:ro" -v "$PWD/khutbah.py:/khutbah.py:ro" \
+    -v "$PWD/jais-intermediate.pem:/jais-intermediate.pem:ro" -v "$PWD/sections.txt:/sections.txt:ro" -v "$PWD/www/editions:/editions:ro" \
     -e KOBO_PAPER_CONFIG=/config.json -e TZ -e PAPER_DAY morning-paper python "$@"
 }
 
@@ -41,6 +42,8 @@ py() {
 : > data/missing.txt
 python3 feeds.py || echo "some feeds failed"
 ./curate.sh || echo "curation failed or had only repeats; building from the existing queue"
+# On a Friday the Islam article is the JAIS khutbah, after the curation so that it replaces any Islam pick.
+py /khutbah.py || echo "no khutbah"
 
 # A pick that fails its fetch gets one more Claude call. It stays in the queue until that gives an article, so after
 # any problem here the build fetches it again and takes a spare.
