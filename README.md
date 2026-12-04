@@ -159,6 +159,10 @@ The call that picks the articles opens web pages, so it never sees what you read
 
 When `CLAUDE_CODE_OAUTH_TOKEN` is set, Claude also runs with an empty configuration folder, since Claude Code otherwise puts your account's email in its context.
 
+### The Friday khutbah
+
+On a Friday (by `PAPER_TZ`), the Islam section is the Selangor Friday khutbah in English, from JAIS. Right after the curation, `khutbah.py` asks the site's open WordPress media API for that day's full English PDF (not the short `S-` version), turns it into an article without the Arabic text and footnotes, and stores it as section `Islam`, with `JAIS` as the writer in the list of earlier picks that Claude gets. It also takes any Islam pick that Claude made out of the queue, the spares and the places for the retry. A second run on the same day uses the stored copy. A text of fewer than 200 words (a scan, or a new layout) is not stored. If the PDF isn't there yet or the site is down, the paper comes out without an Islam article. The JAIS server sends the wrong intermediate certificate, so `jais-intermediate.pem` holds the right one: the check of the certificate stays on. If JAIS moves to another certificate authority, replace that file with the issuer named in the new certificate. Run `python3 test_khutbah.py` after you change any of this.
+
 ### Interests from your chats or Instagram (optional)
 
 The paper can get up to 5 extra articles on things you've been curious about. The topics come from your T3 Code chats, or from the posts you liked or saved on Instagram or shared with the bot, one or the other. They get the section name **Interests**, they have no age limit, and they don't count toward the paper's limit of 12. Claude spreads them over your topics, at most 2 on any one, and looks for essays, reported features and explainers by a named writer. On a day when it finds nothing good, it gives fewer, or none. This is off until you turn it on.
