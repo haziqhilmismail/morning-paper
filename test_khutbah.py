@@ -14,7 +14,6 @@ MEDIA = [{"mime_type": "application/pdf", "source_url": UP + "S-Raja-Ditaati-Neg
          {"mime_type": "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
           "source_url": UP + "Raja-Ditaati-Negeri-Diberkati-04.12.2026-english.ppsx"},
          {"mime_type": "application/pdf", "source_url": UP + "04.12.2026-JAWI-RAJA-DITAATI-NEGERI-DIBERKATI.pdf"},
-         {"mime_type": "application/pdf", "source_url": UP + "S-RAJA-DITAATI-NEGERI-DIBERKATI.pdf"},
          {"mime_type": "application/pdf", "source_url": UP + "27.11.2026-RUMI-WAKAF-HARTA-DITINGGALKAN.pdf"},
          {"mime_type": "application/pdf", "source_url": "https://evil.example/04.12.2026-RUMI-X.pdf"},
          {"mime_type": "application/pdf", "source_url": ENGLISH},
@@ -37,8 +36,20 @@ assert body == ("<p>Muslimin yang dirahmati Allah SWT,</p>"
                 "<p>Saya menyeru agar kita bersama-sama meningkatkan ketaqwaan kepada Allah SWT dengan melaksanakan segala perintah.</p>"
                 "<p>Hadirin Jumaat yang dikasihi,</p><p>Islam menetapkan hak suami yang wajib dipelihara oleh isteri.</p>"
                 "<p>KHUTBAH KEDUA</p><p>1. Pengajaran pertama ialah ini.</p><p>2. Pengajaran kedua.</p>"), body
-assert khutbah.to_html(["Title: \n“THE KING OBEYED” \n", "Friday Sermon  4 December 2026\n1\nDear blessed Muslims, \n"
-                        "1 an-Nisaa’ 4:59. \n"]) == ("The King Obeyed", "<p>Dear blessed Muslims,</p>")  # English layout
+assert khutbah.to_html(["Tajuk: “X”", "Saya menyeru\n1.\nPengajaran ini\n40 hari sebelum Ramadan 1448.\nKita taat\nSWT\nselalu."]) \
+    == ("X", "<p>Saya menyeru</p><p>1. Pengajaran ini 40 hari sebelum Ramadan 1448.</p><p>Kita taat SWT selalu.</p>")
+
+# The English layout, for the fallback
+EN_HEAD = "Friday Sermon  4 December 2026 CE : “THE KING OBEYED”\n      Jabatan Agama Islam Selangor\n \n{}\n \n"
+EN_PAGES = ["To Be Delivered On: 4 December 2026\nTitle: \n \n“THE KING OBEYED, THE LAND IS \nBLESSED” \n",
+            EN_HEAD.format(1) + "“THE KING OBEYED, THE LAND IS \nBLESSED” \n \nالحَمْدُ لِلَّهِ الْقَائِل 1\n \nDear blessed Muslims, \n \n"
+            "I call upon all of us \nto strive.  \n \n1 an-Nisaa’ 4:59. \n2 Aal ‘Imraan 3:102. \n",
+            EN_HEAD.format(2) + "Whoever breaks the oath of loyalty to the ruler and leaves the \n",
+            EN_HEAD.format(3) + "obedience meets Allah. \n \n1. The first lesson \nis this. \n2. The second lesson. \n"]
+assert khutbah.to_html(EN_PAGES) == ("The King Obeyed, The Land Is Blessed", (
+    "<p>Dear blessed Muslims,</p><p>I call upon all of us to strive.</p>"
+    "<p>Whoever breaks the oath of loyalty to the ruler and leaves the obedience meets Allah.</p>"
+    "<p>1. The first lesson is this.</p><p>2. The second lesson.</p>"))
 
 data = Path(tempfile.mkdtemp())
 CLAUDE = "https://a.com/islam"

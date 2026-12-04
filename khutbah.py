@@ -27,11 +27,12 @@ MEDIA = f"https://{HOST}/wp-json/wp/v2/media?search={{}}&per_page=50&_fields=sou
 # The server sends the wrong intermediate certificate. This is the one that signed its certificate (from the AIA URL
 # http://secure.globalsign.com/cacert/gsgccr46ovtlsca2025.crt), so the chain still goes to a trusted root.
 INTERMEDIATE = Path(__file__).with_name("jais-intermediate.pem")
-HEADER = re.compile(r"^((Friday Sermon|Khutbah Jumaat)\b.*|Jabatan Agama Islam Selangor|\d+)$")
-FOOTNOTES = re.compile(r"^(\d+ [^.]{1,40}\d+\.\s*)+$")  # "1 an-Nisaa’ 4:59." or "1 Al-Nisa’: 59."
+HEADER = re.compile(r"^((Friday Sermon|Khutbah Jumaat)\b.*|Jabatan Agama Islam Selangor|\.?\d+)$")  # ".1": a verse number
+FOOTNOTES = re.compile(r"^(\d+ [A-Za-z][^.\d]{0,39}(\d+:|:\s?)\d+\.\s*)+$")  # "1 an-Nisaa’ 4:59." or "1 Al-Nisa’: 59."
 # Some PDFs have no blank line between paragraphs, so a paragraph also ends after a sentence, a short salutation
-# ("Hadirin Jumaat yang dikasihi Allah SWT,") or a line in capitals (a heading).
-PARA_END = re.compile(r"([.!?:][”’\")]*|^.{1,50},|^[^a-z]*)$")
+# ("Hadirin Jumaat yang dikasihi Allah SWT,") or a line in capitals (a heading, not a lone "SWT").
+PARA_END = re.compile(r"([.!?:][”’\")]*|^.{1,50},|^[^a-z]{6,})$")
+NUMBERED = re.compile(r"\d+\.(\s|$)")  # "1. Umat Islam", or "1." alone on its line
 ARABIC = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 
 
@@ -39,10 +40,10 @@ def find(media: list[dict], day: date) -> str | None:
     """The full Malay PDF in Rumi (Latin) script for that Friday, else the full English one. "S-" files are the short
     versions, and "JAWI" ones are in Arabic script."""
     stamp = f"{day:%d.%m.%Y}"
-    names = {m["source_url"].rsplit("/", 1)[-1].lower(): m["source_url"] for m in media
-             if m.get("mime_type") == "application/pdf" and urlsplit(m.get("source_url", "")).hostname == HOST}
+    pdfs = [(url.rsplit("/", 1)[-1].lower(), url) for m in media if m.get("mime_type") == "application/pdf"
+            and urlsplit(url := m.get("source_url", "")).hostname == HOST]
     for kind in ("-rumi-", "english"):
-        for name, url in names.items():
+        for name, url in pdfs:
             if stamp in name and kind in name and not name.startswith("s-"):
                 return url
     return None
@@ -50,8 +51,8 @@ def find(media: list[dict], day: date) -> str | None:
 
 def skip(line: str) -> bool:
     """A page header, a footnote, or a line that is mostly Arabic."""
-    arabic = len(ARABIC.findall(line)) * 2 >= len(re.findall(r"[A-Za-z]", line))
-    return bool(HEADER.match(line) or FOOTNOTES.match(line) or (line and arabic))
+    arabic = len(ARABIC.findall(line))
+    return bool(HEADER.match(line) or FOOTNOTES.match(line) or (arabic and arabic * 2 >= len(re.findall(r"[A-Za-z]", line))))
 
 
 def to_html(pages: list[str]) -> tuple[str, str]:
@@ -60,23 +61,18 @@ def to_html(pages: list[str]) -> tuple[str, str]:
     cover, *body = pages
     m = re.search(r"(?:Title|Tajuk):\s*“(.+?)”", cover, re.S)
     title = string.capwords(" ".join(m[1].split())) if m else "Friday khutbah"
-    text = ""
-    for page in body:
-        page = "\n".join(ln for ln in page.splitlines() if not skip(ln.strip())).strip()
-        text += ("\n\n" if re.search(r"[.!?)”:]$", text) else "\n") + page
-    paras, lines = [], []
-    for ln in text.splitlines() + [""]:
+    # Each page is stripped, so a sentence goes on across a page break.
+    text = "\n".join("\n".join(ln for ln in page.splitlines() if not skip(ln.strip())).strip() for page in body)
+    out = ""
+    for ln in text.splitlines():
         ln = ln.strip()
-        if (not ln or re.match(r"\d+\.\s", ln)) and lines:
-            paras.append(" ".join(" ".join(lines).split()))
-            lines = []
-        if ln:
-            lines.append(ln)
-        if PARA_END.search(ln) and lines:
-            paras.append(" ".join(" ".join(lines).split()))
-            lines = []
-    keep = [p for p in paras if not (p.isupper() and p.strip("“”.,: ") in title.upper())]  # the title, on 1 or 2 lines
-    return title, "".join(f"<p>{html.escape(p)}</p>" for p in keep)
+        if not ln or NUMBERED.match(ln):
+            out += "\n\n"
+        out += ln + ("\n\n" if PARA_END.search(ln) and not NUMBERED.fullmatch(ln) else " ")
+    paras = [" ".join(p.split()) for p in out.split("\n\n") if p.strip()]
+    while paras and paras[0].isupper() and paras[0].strip("“”.,: ") in title.upper():  # the title, on 1 or 2 lines
+        paras.pop(0)
+    return title, "".join(f"<p>{html.escape(p)}</p>" for p in paras)
 
 
 def get(url: str) -> bytes:
