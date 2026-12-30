@@ -113,6 +113,8 @@ def repair(text: str) -> str:
 
 def from_json(kind: str, data: bytes) -> list[Post]:
     posts, rows = [], json.loads(data)
+    if isinstance(rows, dict) and "label_values" in rows:  # Meta writes a single post without the list around it
+        rows = [rows]
     if not isinstance(rows, list):  # {} would look like a week without likes or saves
         raise ValueError("another layout")
     for row in rows:

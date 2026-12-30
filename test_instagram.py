@@ -142,6 +142,9 @@ posts, err = recent()
 assert err == "" and [p for p in posts if "/20/" in p.url] == [
     instagram.Post("https://i.example/20/", "liked", at, "Pasar \u2019malam\u2019 in J\u014dhor", ("caf\u00e9", "tea"), "some.owner")]
 assert [p.caption for p in posts if p.url.endswith("e/1/")] == ["Tea & tides next line"]
+# Meta writes a single post without the list around it.
+(folder / "liked_posts.json").write_text(json.dumps(rows[0]))
+assert recent()[1] == "" and [p for p in recent()[0] if "/20/" in p.url] == [p for p in posts if "/20/" in p.url]
 assert instagram.repair("plain caf\u00e9") == "plain caf\u00e9" and instagram.repair("\u2019") == "\u2019"
 for bad in ("{secretword", '{"other": []}', '[{"secretword": 1}]', "{}", '""'):
     (folder / "liked_posts.json").write_text(bad)
